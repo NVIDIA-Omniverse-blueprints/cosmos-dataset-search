@@ -1,0 +1,7 @@
+{
+  "query": "ego vehicle yields to a pedestrian at a crosswalk",
+  "scoring_profile": "production",
+  "multi_embedding": {
+    "video_collection_id": "REPLACE_WITH_PYRAMIDAL_CE1_COLLECTION_ID"
+  }
+}

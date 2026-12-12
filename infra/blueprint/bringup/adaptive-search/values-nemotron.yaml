@@ -1,0 +1,15 @@
+# Evidence-only override; combine with base Qwen3.5 or values-qwen38.yaml.
+# Pinned Linux amd64 runtime, BF16, TP2; target-hardware acceptance is required.
+# Select suitable nodes explicitly. See docs/docs/adaptive-search-serving.md.
+models:
+  nodeSelector:
+    kubernetes.io/arch: amd64
+  evidence:
+    image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
+    repository: nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16
+    revision: e5e9932441de940c9a62185c870ea5bcd4cd24e2
+    model: nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16
+    tensorParallelSize: 2
+    resources:
+      requests: {cpu: "4", memory: 64Gi, nvidia.com/gpu: 2}
+      limits: {cpu: "16", memory: 192Gi, nvidia.com/gpu: 2}

@@ -1,0 +1,17 @@
+# Only the v4 service, build tools and pinned manifests enter the build context.
+**
+!requirements-oss.txt
+!scripts/check_framework.py
+!scripts/prepare_models.py
+!Dockerfile.oss
+!model-manifest.json
+!SOURCE_PROVENANCE.md
+!COMPONENT_NOTICES.txt
+!src/**
+!config/**
+!licenses/**
+!LICENSE
+!scripts/start_service.sh
+!scripts/smoke_v4_service.py
+**/__pycache__/
+**/*.pyc

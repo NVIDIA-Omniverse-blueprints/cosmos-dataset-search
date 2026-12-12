@@ -15,8 +15,6 @@
 # limitations under the License.
 
 function delete_vpc() {
-  : "${CLUSTER_NAME:?CLUSTER_NAME must identify the cluster being removed}"
-  : "${AWS_REGION:?AWS_REGION must identify the cluster region}"
   ###################### Delete VPC ######################
   VPC_NAME="eksctl-${CLUSTER_NAME}-cluster/VPC"
 
@@ -32,6 +30,17 @@ function delete_vpc() {
   fi
 
   echo "Found VPC ID: $VPC_ID"
+
+  # Snapshot ownership before NAT deletion removes the address associations.
+  # Deleted NAT records are historical and cannot authorize releasing an EIP.
+  local EIP_IDS
+  if ! EIP_IDS=$(aws ec2 describe-nat-gateways \
+    --filter "Name=vpc-id,Values=$VPC_ID" \
+    --query "NatGateways[?State!='deleted'].NatGatewayAddresses[].AllocationId" \
+    --output text); then
+    echo "Unable to read NAT EIP ownership for VPC $VPC_ID; aborting cleanup." >&2
+    return 1
+  fi
 
   # 1) Delete NAT Gateways, then wait for them to vanish
   echo "Deleting NAT Gateways..."
@@ -64,20 +73,14 @@ function delete_vpc() {
     done
   fi
 
-  echo "Releasing unattached EIPs owned by cluster $CLUSTER_NAME..."
-  EIP_IDS=$(aws ec2 describe-addresses \
-    --region "$AWS_REGION" \
-    --filters "Name=tag:aws:cloudformation:stack-name,Values=eksctl-${CLUSTER_NAME}-cluster" \
-    --query "Addresses[?AssociationId==null].AllocationId" \
-    --output text || true)
-
+  echo "Releasing NAT EIPs from VPC $VPC_ID..."
   if [ -n "$EIP_IDS" ] && [ "$EIP_IDS" != "None" ]; then
     for eip in $EIP_IDS; do
-      echo "Releasing unattached EIP: $eip"
-      aws ec2 release-address --region "$AWS_REGION" --allocation-id "$eip" || true
+      echo "Releasing NAT EIP: $eip"
+      aws ec2 release-address --allocation-id "$eip" || true
     done
   else
-    echo "No unattached EIPs to release."
+    echo "No NAT EIPs to release."
   fi
 
   echo "Cleaning up subnets and their route tables..."

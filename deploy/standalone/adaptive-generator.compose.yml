@@ -1,0 +1,50 @@
+# Standalone GB300 generator. Run on its GPU host independently of the API.
+# Store downloaded weights and outputs outside the source checkout.
+services:
+  adaptive-generator:
+    init: true
+    image: vllm/vllm-omni@sha256:c38685041504b389de54545b46e4363d300118e695cf6bcc62097d3fad8b8ec7
+    entrypoint: [python3, /run/config/start-adaptive-generator.py]
+    command:
+      - nvidia/Cosmos3-Super
+      - --revision
+      - fe77b66696d645f663b8f27e942b3b43e4629e23
+      - --omni
+      - --model-class-name
+      - Cosmos3OmniDiffusersPipeline
+      - --dtype
+      - bfloat16
+      - --cfg-parallel-size
+      - "1"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --init-timeout
+      - "3600"
+    environment:
+      HF_TOKEN_PATH: /run/secrets/hf_token
+    ports:
+      - "${GENERATOR_BIND_ADDR:-127.0.0.1}:${GENERATOR_PORT:-8007}:8000"
+    volumes:
+      - ${GENERATOR_CACHE_DIR:?Set a cache directory outside Git}:/root/.cache/huggingface
+      - ./scripts/start-adaptive-generator.py:/run/config/start-adaptive-generator.py:ro
+    secrets: [hf_token]
+    shm_size: 32gb
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${GENERATOR_GPU:-0}"]
+              capabilities: [gpu]
+    healthcheck:
+      test: [CMD, python3, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=10).close()"]
+      interval: 30s
+      timeout: 15s
+      start_period: 60m
+      retries: 5
+    restart: unless-stopped
+secrets:
+  hf_token:
+    file: ${HF_TOKEN_FILE:?Set a private Hugging Face credential file outside Git}

@@ -13,15 +13,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Visual Search FastAPI service using python-base
-ARG PYTHON_BASE_IMAGE=python-base:latest
+# Local Python 3.12 intermediate produced by `make build-python-base`.
+ARG PYTHON_BASE_IMAGE=cds-python-base:2.0.0
 FROM ${PYTHON_BASE_IMAGE}
 
 # Switch to appuser before copying
 USER appuser
 
-# CDS forwards video to CE1. Reject a base that brings its unused decoder back.
-RUN python -c "import importlib.util; assert importlib.util.find_spec('av') is None, 'PyAV belongs in the CE1 runtime, not CDS'"
+# Media decoding belongs to CE1; keep decoder wheels out of the API image.
+RUN python -c "import importlib.util; assert all(importlib.util.find_spec(name) is None for name in ('av', 'decord'))"
 
 # Copy application code
 COPY --chown=appuser:appuser src/triton /app/src/triton
@@ -31,14 +31,22 @@ COPY --chown=appuser:appuser src/wrappers /app/src/wrappers
 COPY --chown=appuser:appuser src/visual_search /app/src/visual_search
 COPY --chown=appuser:appuser ./LICENSE /app/LICENSE
 COPY --chown=appuser:appuser ./OSS_SOURCES.txt /app/OSS_SOURCES.txt
+COPY --chown=appuser:appuser ACKNOWLEDGEMENTS.txt cosmos_visual_search_service_oss.tar.gz /app/
+RUN test -s /app/ACKNOWLEDGEMENTS.txt \
+    && ! grep -q '^oid sha256:' /app/ACKNOWLEDGEMENTS.txt \
+    && gzip -t /app/cosmos_visual_search_service_oss.tar.gz \
+    && python -c "import tarfile; archive = tarfile.open('/app/cosmos_visual_search_service_oss.tar.gz', 'r:gz'); assert archive.getmembers(), 'Source archive is empty'; archive.close()"
+
+# Docker copies this directory ownership into a new LanceDB named volume.
+RUN mkdir -p /app/data/lancedb
 
 # Expose port (default 8000, configurable via GUNICORN_PORT)
 EXPOSE 8000
 
 # Health check - use GUNICORN_PORT environment variable or default to 8000
-# Increased timeout to 30s to handle slow Milvus collection metadata operations
+# Check the selected storage backend as well as the HTTP process.
 HEALTHCHECK --interval=30s --timeout=30s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:${GUNICORN_PORT:-8000}/health || exit 1
+    CMD python -c "import os, urllib.request; urllib.request.urlopen('http://localhost:' + os.getenv('GUNICORN_PORT', '8000') + os.getenv('FASTAPI_ROOT_PATH', '').rstrip('/') + '/v1/ready', timeout=20)"
 
 # Set Python path and run the application using gunicorn wrapper
 ENV PYTHONPATH="/app"

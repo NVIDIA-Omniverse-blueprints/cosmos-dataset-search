@@ -28,16 +28,6 @@ if [ -z "$CLUSTER_NAME" ] || [ -z "$AWS_REGION" ] || [ -z "$S3_BUCKET_NAME" ]; t
   exit 1
 fi
 
-# If running in GitLab CI, check the environment variables are set
-if [[ -n "${GITLAB_CI:-}" ]]; then
-  echo "Running in GitLab CI environment..."
-  if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
-    echo "Error: Required environment variables not set"
-    echo "Please ensure AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are set"
-    exit 1
-  fi
-fi
-
 # Skip if -y
 if [ "$1" == "-y" ]; then
   echo "Skipping confirmation prompts..."
@@ -56,14 +46,24 @@ kubectl delete ingress simple-ingress || true
 # Delete Helm releases (cleans up services/load balancers properly)
 echo "Uninstalling Helm releases..."
 helm uninstall visual-search || true
+helm uninstall qwen-refinement || true
+helm uninstall cosmos-reason || true
+helm uninstall caption-embedding-nim || true
+helm uninstall cradio-v4-nim || true
 helm uninstall cosmos-embed || true
-helm uninstall milvus || true
+helm uninstall metadata-db || true
+# Remove an installed Milvus release regardless of the current configuration.
+# This is the explicitly destructive full-cluster teardown path.
+if helm status milvus >/dev/null 2>&1; then
+  helm uninstall milvus || true
+fi
 
 # Force delete any remaining pods to speed up node drainage
 echo "Force deleting remaining pods..."
 kubectl delete pods --all --grace-period=0 --force || true
 
-# Delete PVCs while cluster is still running (faster than post-cluster cleanup)
+# Delete PVCs while cluster is still running (faster than post-cluster cleanup).
+# Includes retained LanceDB claims: back up before this full-cluster teardown.
 echo "Deleting PVCs while cluster is available..."
 kubectl delete pvc --all --timeout=60s || true
 
@@ -77,6 +77,23 @@ aws eks delete-addon \
   --cluster-name "$CLUSTER_NAME" \
   --addon-name vpc-cni \
   --region "$AWS_REGION"
+
+###################### Disable CloudFormation Termination Protection ######################
+# eksctl 0.218.0+ enables termination protection by default on CFN stacks
+echo "Disabling CloudFormation termination protection on eksctl stacks..."
+EKSCTL_STACKS=$(aws cloudformation list-stacks \
+  --region "$AWS_REGION" \
+  --stack-status-filter CREATE_COMPLETE UPDATE_COMPLETE \
+  --query "StackSummaries[?starts_with(StackName, 'eksctl-${CLUSTER_NAME}')].StackName" \
+  --output text 2>/dev/null || true)
+
+for stack in $EKSCTL_STACKS; do
+  echo "  Disabling termination protection on: $stack"
+  aws cloudformation update-termination-protection \
+    --no-enable-termination-protection \
+    --stack-name "$stack" \
+    --region "$AWS_REGION" 2>/dev/null || true
+done
 
 ###################### Delete Cluster ######################
 echo "Deleting EKS cluster $CLUSTER_NAME in region $AWS_REGION..."
@@ -116,7 +133,30 @@ fi
 
 ###################### Delete S3 ######################
 echo "Deleting S3 bucket: $S3_BUCKET_NAME in region $AWS_REGION..."
-aws s3 rb "s3://$S3_BUCKET_NAME" --force > /dev/null 2>&1
+
+# Handle versioned buckets: delete all versions and delete markers first
+echo "Removing all object versions from bucket..."
+aws s3api list-object-versions --bucket "$S3_BUCKET_NAME" --output json 2>/dev/null | \
+  python3 -c "
+import sys, json
+try:
+    data = json.load(sys.stdin)
+    versions = data.get('Versions', [])
+    markers = data.get('DeleteMarkers', [])
+    if versions or markers:
+        delete_list = []
+        for v in versions:
+            delete_list.append({'Key': v['Key'], 'VersionId': v['VersionId']})
+        for m in markers:
+            delete_list.append({'Key': m['Key'], 'VersionId': m['VersionId']})
+        print(json.dumps({'Objects': delete_list, 'Quiet': True}))
+except:
+    pass
+" | xargs -I {} aws s3api delete-objects --bucket "$S3_BUCKET_NAME" --delete '{}' 2>/dev/null || true
+
+# Now remove the bucket (suppress verbose per-file output)
+aws s3 rb "s3://$S3_BUCKET_NAME" --force >/dev/null 2>&1 || true
+
 echo "Checking if the bucket was deleted..."
 IS_BUCKET_EXISTS=$(aws s3 ls "s3://$S3_BUCKET_NAME" 2>&1)
 
@@ -128,9 +168,24 @@ else
   echo "Bucket '$S3_BUCKET_NAME' still exists. This is unexpected."
 fi
 
-###################### Delete VPC ######################
-source ./delete_vpc.sh
-delete_vpc
+###################### Delete per-cluster IAM policy ######################
+# s3_up.sh creates `EKS-S3AccessPolicy-<cluster>` for the in-cluster
+# `s3-access-sa` IRSA service account. eksctl delete cluster removes the
+# service-account-bound role but leaves the policy behind, which leaks
+# across CI runs. Detach + delete it here.
+POLICY_NAME="EKS-S3AccessPolicy-$CLUSTER_NAME"
+POLICY_ARN=$(aws iam list-policies --scope Local --query "Policies[?PolicyName=='$POLICY_NAME'].Arn" --output text 2>/dev/null || true)
+if [ -n "$POLICY_ARN" ] && [ "$POLICY_ARN" != "None" ]; then
+  echo "Deleting IAM policy $POLICY_NAME..."
+  ATTACHED_ROLES=$(aws iam list-entities-for-policy --policy-arn "$POLICY_ARN" --query "PolicyRoles[].RoleName" --output text 2>/dev/null || true)
+  for ROLE in $ATTACHED_ROLES; do
+    echo "  detaching from role: $ROLE"
+    aws iam detach-role-policy --role-name "$ROLE" --policy-arn "$POLICY_ARN" 2>/dev/null || true
+  done
+  aws iam delete-policy --policy-arn "$POLICY_ARN" 2>/dev/null && echo "  Deleted policy $POLICY_NAME." || echo "  Failed to delete policy $POLICY_NAME (may already be gone)."
+else
+  echo "IAM policy $POLICY_NAME not found, skipping."
+fi
 
 ###################### Delete EIP ######################
 EIP=$(aws ec2 describe-addresses \
@@ -150,13 +205,18 @@ fi
 
 aws ec2 release-address \
   --allocation-id "${EIP}" \
-  --region "$AWS_REGION" \
+  --region "$AWS_REGION" || true
 
-###################### Delete Cluster A Second Time
-###################### VNC-CNI Bug######################
-echo "Deleting cluster again..."
+###################### Delete Cluster A Second Time ######################
+# This releases control plane ENIs that block VPC cleanup
+echo "Deleting cluster again (releases control plane resources)..."
 eksctl delete cluster \
   --region="$AWS_REGION" \
   --name="$CLUSTER_NAME" \
   --force \
   --wait=true
+
+###################### Delete VPC ######################
+# Run AFTER second eksctl delete so ENIs are released
+source ./delete_vpc.sh
+delete_vpc

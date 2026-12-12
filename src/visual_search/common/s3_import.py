@@ -110,9 +110,8 @@ class _GuardedS3Session(AIOHTTPSession):
             _request_url.reset(token)
 
 
-@contextmanager
-def open_s3_import(path: str, storage_options: dict):
-    validate_s3_paths([path])
+def guarded_s3_storage_options(storage_options: dict) -> dict:
+    """Apply the same connection policy to API and background fsspec S3 reads."""
     # Options are built by our API, never accepted as an arbitrary request dict.
     opts = dict(storage_options)
     client_kwargs = dict(opts.get("client_kwargs", {}))
@@ -125,16 +124,20 @@ def open_s3_import(path: str, storage_options: dict):
     if endpoint:
         client_kwargs["endpoint_url"] = endpoint
     opts["client_kwargs"] = client_kwargs
-    fs = s3fs.S3FileSystem(
-        **opts,
-        config_kwargs={
-            "http_session_cls": _GuardedS3Session,
-            "connector_args": {"resolver": _Resolver(), "use_dns_cache": False},
-            "proxies": {},
-            "s3": {"addressing_style": "path"},
-        },
-        skip_instance_cache=True,
-    )
+    opts["config_kwargs"] = {
+        "http_session_cls": _GuardedS3Session,
+        "connector_args": {"resolver": _Resolver(), "use_dns_cache": False},
+        "proxies": {},
+        "s3": {"addressing_style": "path"},
+    }
+    opts["skip_instance_cache"] = True
+    return opts
+
+
+@contextmanager
+def open_s3_import(path: str, storage_options: dict):
+    validate_s3_paths([path])
+    fs = s3fs.S3FileSystem(**guarded_s3_storage_options(storage_options))
     # s3fs registers its own session finalizer. Do not close that session twice;
     # the filesystem is uncached and released with the closed stream.
     with fs.open(path, "rb") as stream:

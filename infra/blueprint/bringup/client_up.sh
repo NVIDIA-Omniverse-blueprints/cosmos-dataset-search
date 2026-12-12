@@ -24,29 +24,7 @@ pushd "${SCRIPT_DIR}" > /dev/null || exit
 trap 'popd > /dev/null' EXIT
 
 
-### CI-specific: Check K8s deployment status and configure CLI
-if [[ -n "${GITLAB_CI:-}" ]]; then
-  echo "Running in GitLab CI - checking K8s deployment..."
-  source ./configuration.sh
-
-  ### Check status of pods
-  ./check_pods_status.sh
-
-  ### Poll the Visual Search API endpoint
-  VS_API=$(kubectl get ingress simple-ingress -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
-  while true; do
-    status=$(curl -ks -o /dev/null -w "%{http_code}" --max-time 5 "https://${VS_API}/api/v1/health")
-    if [[ "$status" != "000" ]]; then
-      break
-    fi
-    sleep 10
-  done
-else
-  echo "Skipping K8s deployment checks (not in CI environment)."
-  # For local use, set VS_API to the ingress hostname of the CDS deployment
-  VS_API=$(docker exec cds-deployment bash -c "kubectl get ingress simple-ingress -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'")
-  echo "Setting this in ~/.config/cds/config as the api_endpoint: https://$VS_API/api"
-fi
+VS_API=$(docker exec cds-deployment bash -c "kubectl get ingress simple-ingress -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'")
 
 ### Install CDS CLI from packaged source
 source ./install_cds_cli.sh

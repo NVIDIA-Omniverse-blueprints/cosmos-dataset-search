@@ -16,11 +16,12 @@
 replicaCount: 1
 
 image:
-  repository: nvcr.io/nvidia/blueprint/cosmos-embed1-oss
+  repository: ""
   pullPolicy: IfNotPresent
-  tag: "1.2.0"
+  tag: ""
 
-imagePullSecrets: []
+imagePullSecrets:
+  - name: cds-registry
 nameOverride: ""
 fullnameOverride: "cosmos-embed"
 
@@ -53,6 +54,11 @@ envVars:
   COSMOS_EMBED_GPU_FRAMES: "true"
   COSMOS_EMBED_GPU_VIDEO: "true"
   COSMOS_EMBED_PREPARATION_WORKERS: "8"
+  COSMOS_EMBED_IMAGE_DECODER_CPU_THREADS: "4"
+  COSMOS_EMBED_MAX_INFLIGHT_REQUESTS: "4"
+  COSMOS_EMBED_MAX_CONNECTIONS: "32"
+  COSMOS_EMBED_HTTP_TIMEOUT_SECONDS: "30"
+  COSMOS_EMBED_BODY_TIMEOUT_SECONDS: "60"
   COSMOS_EMBED_SDPA: "true"
   COSMOS_EMBED_TORCH_COMPILE: "true"
   COSMOS_EMBED_MAX_MEDIA_BYTES: "100663296"
@@ -95,12 +101,12 @@ resources:
     cpu: "1"
 
 nodeSelector:
-  role: cvs-gpu
+  role: cosmos-embed-gpu
 
 tolerations:
   - key: exclusive
     operator: Equal
-    value: cvs-gpu
+    value: cosmos-embed-gpu
     effect: NoSchedule
 
 affinity: {}
