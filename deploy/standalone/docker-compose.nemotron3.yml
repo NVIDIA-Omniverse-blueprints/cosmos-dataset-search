@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# OSS Nemotron override; requires Docker Compose >= 2.24.4 for !override.
+# docker compose -f docker-compose.build.yml -f docker-compose.nemotron3.yml up
+# The legacy service/config names remain for backend API compatibility only.
+
+x-nemotron-client: &nemotron-client
+  CAPTION_EMBED_PROVIDER: nemotron3
+  CAPTION_EMBED_MODEL: nvidia/Nemotron-3-Embed-8B-BF16
+  CAPTION_EMBED_NIM_URL: http://caption-embedding-nim:8000
+  CAPTION_EMBED_DIM: "4096"
+  CAPTION_EMBED_ENDPOINT_PATH: /v2/embed
+  CAPTION_EMBED_HEALTH_PATH: /health
+  CAPTION_EMBED_REQUEST_FORMAT: cohere_v2
+  CAPTION_EMBED_EMBEDDING_TYPE: float
+  CAPTION_EMBED_MODALITY: ""
+  CAPTION_EMBED_QUERY_INPUT_TYPE: query
+  CAPTION_EMBED_PASSAGE_INPUT_TYPE: document
+  CAPTION_EMBED_QUERY_PREFIX: ""
+  CAPTION_EMBED_PASSAGE_PREFIX: ""
+  CAPTION_EMBED_TRUNCATE: END
+  CAPTION_EMBED_NIM_API_KEY: ""
+
+services:
+  validate-env:
+    environment:
+      <<: *nemotron-client
+      CAPTION_EMBED_IMAGE: ${CAPTION_EMBED_IMAGE:-docker.io/vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1}
+      CAPTION_EMBED_NIM_IMAGE: ${CAPTION_EMBED_IMAGE:-docker.io/vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1}
+  visual-search:
+    environment:
+      <<: *nemotron-client
+  caption-embedding-nim:
+    container_name: caption-embedding-oss
+    image: ${CAPTION_EMBED_IMAGE:-docker.io/vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1}
+    entrypoint: ["vllm", "serve"]
+    command:
+      - nvidia/Nemotron-3-Embed-8B-BF16
+      - --revision
+      - d1f2f25730bbd775b99b29185134bc86653bf2d1
+      - --served-model-name
+      - nvidia/Nemotron-3-Embed-8B-BF16
+      - --runner
+      - pooling
+      - --dtype
+      - bfloat16
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --max-model-len
+      - "32768"
+      - --max-num-seqs
+      - "16"
+      - --gpu-memory-utilization
+      - "0.90"
+    environment: !override
+      HF_HOME: /model-cache
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes: !override
+      - nemotron-model-cache:/model-cache
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
+volumes:
+  nemotron-model-cache:

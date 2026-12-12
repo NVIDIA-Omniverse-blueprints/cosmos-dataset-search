@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Application-only deployment: model, vector storage, PostgreSQL and media services are
+# provisioned separately. Set ADAPTIVE_IMAGE to the CDS application image built from this checkout.
+services:
+  adaptive-api:
+    image: ${ADAPTIVE_IMAGE:?Set ADAPTIVE_IMAGE to your CDS image}
+    pull_policy: never
+    env_file:
+      - ./adaptive-defaults.env
+      - ${ADAPTIVE_ENV_FILE:-.env.adaptive}
+    environment:
+      GUNICORN_PORT: "8888"
+      GUNICORN_WORKERS: "1"
+    ports:
+      - "127.0.0.1:${ADAPTIVE_API_PORT:-8889}:8888"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+      - "model-host:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8888/health',timeout=10).close()"]
+      interval: 30s
+      timeout: 15s
+      start_period: 120s
+      retries: 3
+    restart: unless-stopped
+  adaptive-worker:
+    image: ${ADAPTIVE_IMAGE:?Set ADAPTIVE_IMAGE to your CDS image}
+    pull_policy: never
+    entrypoint: ["python", "-m", "src.visual_search.hybrid.worker"]
+    env_file:
+      - ./adaptive-defaults.env
+      - ${ADAPTIVE_ENV_FILE:-.env.adaptive}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+      - "model-host:host-gateway"
+    healthcheck:
+      disable: true
+    stop_grace_period: 30s
+    restart: unless-stopped

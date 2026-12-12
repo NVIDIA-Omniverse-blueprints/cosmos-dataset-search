@@ -1,0 +1,6 @@
+apiVersion: v2
+name: cradio-v4-nim
+description: C-RADIO v4 image and text embedding service for CDS
+type: application
+version: 0.1.0
+appVersion: "4"

@@ -24,10 +24,12 @@ from src.haystack.serializer import SerializerMixin
 from src.visual_search.common.models import (
     EmbeddingQuery,
     EpisodeQuery,
+    ImageQuery,
     QueryType,
     SessionFrameQuery,
     SessionSegmentQuery,
     TextQuery,
+    VideoFramesQuery,
     VideoQuery,
 )
 from src.visual_search.exceptions import InputValidationError
@@ -45,6 +47,7 @@ class QueryTypeRouter(SerializerMixin):
         clips=List[Dict[str, str]],
         texts=List[str],
         videos=List[str],
+        images=List[str],
         episodes=List[bytes],
         embeddings=List[List[float]],
     )
@@ -65,6 +68,18 @@ class QueryTypeRouter(SerializerMixin):
                     output["videos"] = []
                 # Expect presigned URL string
                 output["videos"].append(str(q.video))
+            elif isinstance(q, VideoFramesQuery):
+                if "videos" not in output:
+                    output["videos"] = []
+                # Video frames format is passed directly to cosmos embedder
+                # Format: data:video_frames/<format>;base64,{...} or data:video_frames/<format>;presigned_url,{...}
+                output["videos"].append(str(q.video_frames))
+            elif isinstance(q, ImageQuery):
+                if "images" not in output:
+                    output["images"] = []
+                # Image input for C-Radio pipelines
+                # Format: data:image/<format>;base64,... or presigned URL
+                output["images"].append(str(q.image))
             elif isinstance(q, EpisodeQuery):
                 if "episodes" not in output:
                     output["episodes"] = []

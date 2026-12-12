@@ -1,0 +1,62 @@
+image: docker.io/vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
+imagePullSecret: ""
+command: ["vllm", "serve"]
+args:
+  - Qwen/Qwen3-Embedding-8B
+  - --revision
+  - 1d8ad4ca9b3dd8059ad90a75d4983776a23d44af
+  - --served-model-name
+  - "$(CAPTION_EMBED_MODEL)"
+  - --runner
+  - pooling
+  - --dtype
+  - float16
+  - --host
+  - "0.0.0.0"
+  - --port
+  - "8000"
+  - --max-model-len
+  - "32768"
+  - --max-num-seqs
+  - "16"
+  - --gpu-memory-utilization
+  - "0.90"
+
+replicaCount: 1
+
+podSecurityContext:
+  fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+
+nodeSelector:
+  role: caption-embedding-gpu
+
+tolerations:
+  - key: exclusive
+    operator: Equal
+    value: caption-embedding-gpu
+    effect: NoSchedule
+
+service:
+  port: 8000
+  targetPort: 8000
+  readinessPath: /health
+  livenessPath: /health
+
+shm:
+  sizeLimit: 16Gi
+
+resources:
+  requests:
+    cpu: "2"
+    memory: "16Gi"
+    nvidia.com/gpu: 1
+  limits:
+    cpu: "4"
+    memory: "28Gi"
+    nvidia.com/gpu: 1
+
+env:
+  HF_HOME: /model-cache
+  CAPTION_EMBED_MODEL: qwen3-embedding
+  VLLM_WORKER_MULTIPROC_METHOD: "spawn"

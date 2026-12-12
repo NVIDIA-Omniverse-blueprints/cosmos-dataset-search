@@ -1,0 +1,46 @@
+version: 1
+advisor:
+  default_guidance: >-
+    Unqualified road-layout, intersection, traffic-control and ego-path requests
+    concern the road ego is approaching. Use forward primary (1), forward-adjacent
+    or forward detail support (0.8), and side/rear zero unless another clause
+    explicitly needs those regions. Explicit side/rear actors, lateral maneuvers,
+    cross-traffic and multi-region interactions override this convention.
+    Directionless actor events do not imply forward.
+    For this ego-mounted driving dataset, a driving-action phrase with an omitted
+    subject describes ego, unless the query or per-query guidance says otherwise.
+    For example, "overtaking a truck towing a trailer" means ego overtakes the
+    truck and the truck tows the trailer. The passing side is unspecified.
+    Explicit subjects, passive constructions and actor relationships take
+    precedence: "a truck overtakes ego" and "being overtaken by a truck" describe
+    the truck passing ego. Do not swap the overtaking and overtaken actors.
+reference_frame: Cameras are mounted on the ego vehicle. Directions are relative to the ego vehicle, not image coordinates.
+cameras:
+  - name: camera_front_wide_120fov
+    position: front
+    fov_degrees: 120
+    description: Primary forward view of the road, intersections, pedestrians, and adjacent lanes.
+  - name: camera_front_tele_30fov
+    position: front
+    fov_degrees: 30
+    description: Telephoto forward view of distant traffic signs, lights, and vehicles.
+  - name: camera_rear_left_70fov
+    position: rear_left
+    fov_degrees: 70
+    description: Left blind spot, overtaking vehicles, and lane changes from behind-left.
+  - name: camera_rear_right_70fov
+    position: rear_right
+    fov_degrees: 70
+    description: Right blind spot, passing vehicles, and merging traffic from behind-right.
+  - name: camera_rear_tele_30fov
+    position: rear
+    fov_degrees: 30
+    description: Telephoto rear view of following vehicles and vehicles approaching from behind.
+  - name: camera_cross_left_120fov
+    position: cross_left
+    fov_degrees: 120
+    description: Wide left-side view of cross-traffic and pedestrians at intersections.
+  - name: camera_cross_right_120fov
+    position: cross_right
+    fov_degrees: 120
+    description: Wide right-side view of cross-traffic and pedestrians at intersections.
