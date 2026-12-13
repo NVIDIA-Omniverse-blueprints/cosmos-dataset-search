@@ -19,6 +19,7 @@
 from typing import List, Literal, Optional
 
 from haystack import Document, component, logging
+
 from src.haystack.serializer import SerializerMixin
 
 logger = logging.getLogger(__name__)
@@ -53,7 +54,6 @@ class ScoreRanker(SerializerMixin):
         top_k: Optional[int] = None,
         dedup: bool = True,
         sort_order: Literal["ascending", "descending"] = "descending",
-        group_by_field: Optional[str] = None,
     ):
         """
         Creates an instance of ScoreRanker.
@@ -63,8 +63,6 @@ class ScoreRanker(SerializerMixin):
             If not provided, the Ranker returns all documents it receives in the new ranking order.
         :param dedup:
             Whether or not to dedup documents that have the same ID. Default True.
-        :param group_by_field:
-            Optional metadata identity used to deduplicate before the top-k cut.
         :param sort_order:
             Whether to sort the score field by ascending or descending order.
             Possible values are `descending` (default) and `ascending`.
@@ -73,7 +71,6 @@ class ScoreRanker(SerializerMixin):
         self.top_k = top_k
         self.dedup = dedup
         self.sort_order = sort_order
-        self.group_by_field = group_by_field
         self._validate_params(
             top_k=self.top_k,
             sort_order=self.sort_order,
@@ -102,7 +99,6 @@ class ScoreRanker(SerializerMixin):
         top_k: Optional[int] = None,
         dedup: bool = True,
         sort_order: Optional[Literal["ascending", "descending"]] = None,
-        defer_grouping: bool = False,
     ):
         """
         Ranks a list of Documents based on the score by:
@@ -121,8 +117,6 @@ class ScoreRanker(SerializerMixin):
             Whether to sort the score field by ascending or descending order.
             Possible values are `descending` (default) and `ascending`.
             If not provided, the sort_order provided at initialization time is used.
-        :param defer_grouping:
-            Keep individual windows for filtering before clip-level grouping.
         :returns:
             A dictionary with the following keys:
             - `documents`: List of Documents sorted by the specified score field.
@@ -134,7 +128,6 @@ class ScoreRanker(SerializerMixin):
         if not documents:
             return {"documents": []}
 
-        group_by_field = None if defer_grouping else self.group_by_field
         top_k = top_k or self.top_k
         sort_order = sort_order or self.sort_order
         dedup = dedup or self.dedup
@@ -160,23 +153,18 @@ class ScoreRanker(SerializerMixin):
                 document_ids=",".join([doc.id for doc in documents]),
                 error=error,
             )
-            if not group_by_field:
-                return {"documents": documents[:top_k]}
-            sorted_documents = documents
-        else:
-            sorted_documents = [doc for _, doc in tuple_sorted_by_score]
+            return {"documents": documents[:top_k]}
+
+        sorted_documents = [doc for _, doc in tuple_sorted_by_score]
 
         # dedup based on ID
         deduped = sorted_documents
         if dedup:
             seen, deduped = set(), []
             for doc in sorted_documents:
-                identity = (
-                    doc.meta.get(group_by_field) if group_by_field else None
-                ) or doc.id
-                if identity in seen:
+                if doc.id in seen:
                     continue
-                seen.add(identity)
+                seen.add(doc.id)
                 deduped.append(doc)
 
         return {"documents": deduped[:top_k]}

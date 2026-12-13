@@ -1,6 +1,0 @@
-apiVersion: v2
-name: caption-embedding-oss
-description: Nemotron caption embeddings served by upstream vLLM
-type: application
-version: 0.1.0
-appVersion: "0.25.0"

@@ -19,7 +19,6 @@ from typing import Annotated
 from fastapi import Depends, HTTPException
 
 from ...logger import logger
-from ..cradio_v4 import validate_collection_provenance
 from ..db_models import create_collection, get_collections
 from ..models import Collection, make_path_with_id_restrictions
 from ..pipelines import EnabledPipeline, enabled_pipelines, get_all_pipelines
@@ -81,7 +80,7 @@ GetCollectionModel = Depends(detached_collection_handler)
 
 # This makes it possible to delete collections attached to pipelines that are no long enabled.
 def maybe_pipeline_handler(
-    collection: Annotated[Collection, GetCollectionModel],
+    collection: Annotated[Collection, GetCollectionModel]
 ) -> EnabledPipeline | None:
     try:
         return enabled_pipelines[collection.pipeline]
@@ -90,7 +89,7 @@ def maybe_pipeline_handler(
 
 
 def pipeline_handler(
-    collection: Annotated[Collection, GetCollectionModel],
+    collection: Annotated[Collection, GetCollectionModel]
 ) -> EnabledPipeline:
     logger.debug("pipeline_handler    start")
     t0 = time.time()
@@ -121,7 +120,6 @@ def pipeline_handler(
             ),
         )
 
-    validate_collection_provenance(collection)
     enabled_pipeline = enabled_pipelines[collection.pipeline]
 
     return enabled_pipeline

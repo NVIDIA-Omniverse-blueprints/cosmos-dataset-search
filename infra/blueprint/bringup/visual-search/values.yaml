@@ -14,74 +14,22 @@
 # limitations under the License.
 
 replicaCount: 1
-
-# Select one database per deployment. Keep existing Milvus installations unchanged.
-vectorDatabase:
-  backend: milvus
-lancedb:
-  uri: /app/data/lancedb
-  # Combined API + embedded database starting budget; not a capacity guarantee.
-  workers: 1
-  # Optional byte budgets per worker, shared by that worker's pipeline stores.
-  # Empty values retain SDK defaults. These are cache sizes, not RSS limits.
-  indexCacheBytes: ""
-  metadataCacheBytes: ""
-  # Import bounds are read at store construction; restart after changes.
-  bulkImport:
-    batchBytes: 67108864
-    maxBatchRows: 65536
-    pendingRows: 1024
-    maxFooterBytes: 134217728
-  resources:
-    requests:
-      cpu: "4"
-      memory: 8Gi
-    limits:
-      cpu: "4"
-      memory: 8Gi
-  persistence:
-    # Retained on helm uninstall. Set existingClaim to restore/reuse a PVC.
-    existingClaim: ""
-    storageClassName: high-perf-gp3
-    size: 100Gi
-
-# EA creates this one storage Secret. Add only explicit customer Secret names.
-# An empty list revokes Kubernetes Secret API access; secretKeyRef still works.
+# Explicit Secret names used by search requests' storage_secrets field.
+# Empty means no Kubernetes Secret API access; secretKeyRef injection is unaffected.
 secretAccess:
-  allowedNames:
-    - s3-access-sa
-cameraAdvisor:
-  apiKeySecret:
-    name: ""
-    key: "api-key"
+  allowedNames: []
+image: "nvcr.io/nvidia/blueprint/cosmos-dataset-search:1.2.0"
+containerPort: 8888
+resources:
+  requests:
+    cpu: 500m
 env:
-  # Operator-controlled text and Parquet import policy (exact origins).
   CDS_FETCH_ALLOWED_ORIGINS: ""
   CDS_FETCH_PRIVATE_ORIGINS: ""
   CDS_FETCH_S3_ENDPOINTS: ""
   CDS_FETCH_MAX_TEXT_BYTES: "16777216"
-  # Must match Milvus externalS3. k8s_up.sh supplies its deployment bucket.
-  CDS_MILVUS_IMPORT_BUCKET: ""
-  CDS_MILVUS_IMPORT_ENDPOINT: ""
-  CDS_MILVUS_IMPORT_MAX_BYTES: "8589934592"
-  GUNICORN_PORT: "11000"
-  GUNICORN_WORKERS: "5"
-  GUNICORN_TIMEOUT: "600"
+  GUNICORN_PORT: "8888"
+  GUNICORN_WORKERS: "1"
   FASTAPI_ROOT_PATH: "/api"
-  MAX_DOCS_PER_UPLOAD: "100"
-  # Exact trusted video storage origins; k8s_up.sh supplies the deployment bucket.
-  COSMOS_PYRAMID_VIDEO_ALLOWED_ORIGINS: ""
-
-# The shared Reason endpoint is enabled unless the deployment opts out.
-cosmosReason:
-  enabled: true
-
-# Disabled for standalone subchart rendering. The EKS bring-up values enable
-# this and provide the model endpoints and worker resource settings.
-refinement:
-  enabled: false
-  maxQueuedJobs: 1000
-  maxQueuedJobsPerCollection: 100
-  media:
-    s3Allowlist: ""
-    allowedCredentialSecrets: []
+  MAX_DOCS_PER_UPLOAD: "10000"
+  GUNICORN_TIMEOUT: "300"

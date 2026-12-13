@@ -30,14 +30,8 @@ source ./configuration.sh
 ### Make your cluster
 ./make_cluster.sh -y
 
-# make_cluster.sh refreshes kubeconfig on the clean path. Refresh it again here
-# because eksctl can return after the control plane is usable while nodegroup
-# creation is still settling, and the subsequent kubectl applies otherwise fall
-# back to localhost:8080 in CI.
-aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$AWS_REGION"
-
 ### Install a high performance default storage class
-kubectl apply --validate=false -f high-performance-storageclass.yaml
+kubectl apply -f high-performance-storageclass.yaml
 eksctl utils associate-iam-oidc-provider \
     --region $AWS_REGION \
     --cluster $CLUSTER_NAME \
@@ -62,10 +56,8 @@ eksctl create addon \
 eksctl utils migrate-to-pod-identity --cluster $CLUSTER_NAME --approve
 
 ### Deploy NVIDIA-daemonset
-kubectl apply --validate=false -f https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.0/deployments/static/nvidia-device-plugin.yml
-# Patch the daemonset to install on every tainted GPU pool. Operator=Exists
-# covers the existing dedicated pools and the optional refinement GPU pools
-# when refinement is enabled.
+kubectl apply -f https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.0/deployments/static/nvidia-device-plugin.yml
+# Patch the daemonset to install on our gpu nodes:
 kubectl patch ds nvidia-device-plugin-daemonset -n kube-system --patch '{
   "spec": {
     "template": {
@@ -73,7 +65,8 @@ kubectl patch ds nvidia-device-plugin-daemonset -n kube-system --patch '{
         "tolerations": [
           {
             "key": "exclusive",
-            "operator": "Exists",
+            "operator": "Equal",
+            "value": "cvs-gpu",
             "effect": "NoSchedule"
           }
         ]
