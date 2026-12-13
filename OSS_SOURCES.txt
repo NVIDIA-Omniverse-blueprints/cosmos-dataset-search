@@ -13,40 +13,4 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-Third-party source archive: /app/cosmos_visual_search_service_oss.tar.gz
-Third-party licenses and notices: /app/ACKNOWLEDGEMENTS.txt
-
-These files are included in the CVDS backend and CE1 service images. To copy
-them out without starting the service:
-
-  docker create --name cvds-oss-sources IMAGE
-  docker cp cvds-oss-sources:/app/cosmos_visual_search_service_oss.tar.gz .
-  docker cp cvds-oss-sources:/app/ACKNOWLEDGEMENTS.txt .
-  docker rm cvds-oss-sources
-
-Replace IMAGE with the exact backend or CE1 release image reference. To inspect
-the archive contents, run this command.
-
-  tar -tzf cosmos_visual_search_service_oss.tar.gz
-
-The archive includes the following source and notice inventories.
-
-  CVDS-26.12-EA-runtime-delta.json         Component versions and source hashes
-  CVDS-26.12-EA-legal-delivery.json        Third-party license and notice records
-  CVDS-26.12-EA-source-closure.json        Dependency source archives
-  CVDS-26.12-EA-Cargo-source-closure.json  Rust dependency sources and checksums
-
-The archive preserves the names, base-image references and recipes from the
-reviewed build. Use the Dockerfiles in this checkout to build CDS 2.0. The
-ffmpeg-9.1.tar.xz in the archive matches the checksum in the CE1 Dockerfile. The ml-dtypes source
-archive includes third_party/eigen/ and LICENSE.eigen (MPL-2.0).
-
-Verify the source archive and notices after fetching them with Git LFS.
-
-  echo '89da0ef8b5c225c43a200f587ca86bbfebfe28445d8bf234bac2e751534f2daa  cosmos_visual_search_service_oss.tar.gz' | sha256sum -c -
-  echo '62339acfecf0f4b066c8922b3aa2dc3f36cb060faaaf67296cbdb3257afbe6d8  ACKNOWLEDGEMENTS.txt' | sha256sum -c -
-
-The release repository also supplies oss-sources/orjson-3.11.6.tar.gz, the
-source distribution for the orjson version pinned in uv.lock. Fetch the
-repository's Git LFS objects to materialize the archive. Its SHA-256 is
-0a54c72259f35299fd033042367df781c2f66d10252955ca1efb7db309b954cb.
+https://developer.download.nvidia.com/oss/cosmos-dataset-search-desp/cosmos_visual_search_service_oss.tar.gz

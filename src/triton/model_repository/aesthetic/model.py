@@ -54,9 +54,7 @@ class TritonPythonModel(CLIPTritonPythonModel):
         weights_file = self.model_params.get("aesthetic_weights", {}).get(
             "string_value", default_weights.as_posix()
         )
-        weights = torch.load(
-            weights_file, map_location=torch.device("cpu"), weights_only=True
-        )
+        weights = torch.load(weights_file, map_location=torch.device("cpu"))
 
         self.predictor = AestheticPredictor(768, probabilistic=False)
         self.predictor.load_state_dict(weights)

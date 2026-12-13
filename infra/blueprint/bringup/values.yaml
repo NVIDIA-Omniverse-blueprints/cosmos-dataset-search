@@ -15,33 +15,12 @@
 
 replicaCount: 1
 
-# Select one database per deployment. Keep existing Milvus installations unchanged.
-vectorDatabase:
-  backend: milvus
-lancedb:
-  uri: /app/data/lancedb
-  # Combined API + embedded database starting budget; not a capacity guarantee.
-  workers: 1
-  resources:
-    requests:
-      cpu: "4"
-      memory: 8Gi
-    limits:
-      cpu: "4"
-      memory: 8Gi
-  persistence:
-    # Retained on helm uninstall. Set existingClaim to restore/reuse a PVC.
-    existingClaim: ""
-    storageClassName: high-perf-gp3
-    size: 100Gi
-
-# EA creates this one storage Secret. Add only explicit customer Secret names.
-# An empty list revokes Kubernetes Secret API access; secretKeyRef still works.
+# Allow only the named storage Secrets required by your deployment.
+# Example: [customer-s3-credentials]. No list/watch or wildcard access.
 secretAccess:
-  allowedNames:
-    - s3-access-sa
+  allowedNames: []
 
-imagePullSecret: "cds-registry"
+imagePullSecret: "nvcr-io"
 
 nodeSelector: "cvs-cpu"
 
@@ -75,127 +54,19 @@ secret:
     key: "api_key"
 
 env:
-  # Operator-controlled text and Parquet import policy (exact origins).
+  # Exact origins for optional outbound-import restrictions/private storage.
   CDS_FETCH_ALLOWED_ORIGINS: ""
   CDS_FETCH_PRIVATE_ORIGINS: ""
   CDS_FETCH_S3_ENDPOINTS: ""
   CDS_FETCH_MAX_TEXT_BYTES: "16777216"
-  # Must match Milvus externalS3. k8s_up.sh supplies its deployment bucket.
-  CDS_MILVUS_IMPORT_BUCKET: ""
-  CDS_MILVUS_IMPORT_ENDPOINT: ""
-  CDS_MILVUS_IMPORT_MAX_BYTES: "8589934592"
   MAX_DOCS_PER_UPLOAD: "100"
   GUNICORN_PORT: "11000"
-  # Generous timeout so visual-search workers survive cradio-v4-nim's per-shape
-  # PyTorch Inductor autotune (~30-40s per first call per unique input shape)
-  # without being killed mid-ingest. Aligns with the nginx ingress
-  # proxy-read-timeout=600s and the AWS Classic ELB idle timeout=600s set by
-  # k8s_up.sh; the longest of the three is what actually governs.
-  GUNICORN_TIMEOUT: "600"
+  GUNICORN_TIMEOUT: "300"
   GUNICORN_WORKERS: "5"
   FASTAPI_ROOT_PATH: "/api"
-  # Optional legacy hosted-inference credential; never reuse the registry key.
-  NVIDIA_API_KEY: ""
-  # Note: COSMOS_EMBED_NIM_URI is NOT set here. The visual-search template
-  # composes it at render time from cosmosEmbed.name + global.namespace +
-  # cosmosEmbed.ports[0].port (see visual-search/templates/deployment.yaml).
-  # Keeping the literal here would silently disagree with the actual Service
-  # name (currently "cosmos-embed" from cosmos-embed/values.yaml).
-  # C-Radio is optional in EKS; when deployed, keep the pipeline endpoint explicit
-  # so the customer-release C-Radio templates render from values instead of an
-  # implicit environment default.
-  CRADIO_V4_NIM_URI: "http://cradio-v4-nim:8000"
-  CRADIO_V4_MAX_PIXELS: "262144"
-  # The video, multicam, caption-generation, query-rewrite, camera-advisor,
-  # and refinement paths share the selected OSS CR3 service (Nano by default) under
-  # refinement.vlm below.
-  ALLOWED_PIPELINES: "cosmos_video_search_milvus,cosmos_pyramidal_video_search_milvus,cosmos_multicam_video_search_milvus,cradio_pyramid_v4_image_search_milvus,cradio_simple_v4_image_search_milvus"
-  CAPTION_PROMPT: "Describe this scene in detail. Include information about the environment, objects, people, actions, and any notable events."
-  # Semantic caption search uses a Nemotron embedding microservice to populate/query the
-  # companion Milvus caption embedding collection.
-  CAPTION_EMBED_NIM_URL: "http://caption-embedding-oss.default.svc.cluster.local:8000"
-  CAPTION_EMBED_PROVIDER: "nemotron3"
-  CAPTION_EMBED_MODEL: "nvidia/Nemotron-3-Embed-8B-BF16"
-  CAPTION_EMBED_NIM_API_KEY: ""
-  CAPTION_EMBED_DIM: "4096"
-  CAPTION_EMBED_ENDPOINT_PATH: "/v2/embed"
-  CAPTION_EMBED_HEALTH_PATH: "/health"
-  CAPTION_EMBED_REQUEST_FORMAT: "cohere_v2"
-  CAPTION_EMBED_BATCH: "64"
-  CAPTION_EMBED_EMBEDDING_TYPE: "float"
-  CAPTION_EMBED_MODALITY: ""
-  CAPTION_EMBED_QUERY_INPUT_TYPE: "query"
-  CAPTION_EMBED_PASSAGE_INPUT_TYPE: "document"
-  CAPTION_EMBED_QUERY_PREFIX: ""
-  CAPTION_EMBED_PASSAGE_PREFIX: ""
-  CAPTION_EMBED_TRUNCATE: "END"
-
-# Cosmos Reason is shared by caption generation, query rewriting, camera
-# advice, and refinement. Core CI can disable it independently of caption
-# embeddings; refinement requires it. Local deployments retain every model.
-cosmosReason:
-  enabled: true
-
-# Qwen planning/judging and the refinement worker are enabled by default.
-refinement:
-  enabled: true
-  runnerMode: hosted_openai
-  workerReplicas: 1
-  planner:
-    baseUrl: ""
-    serviceName: qwen-refinement
-    servicePort: 8000
-    model: qwen/qwen3.5-35b-a3b
-    revision: 59d61f3ce65a6d9863b86d2e96597125219dc754
-  judge:
-    baseUrl: ""
-    serviceName: qwen-refinement
-    servicePort: 8000
-    model: qwen/qwen3.5-35b-a3b
-    revision: 59d61f3ce65a6d9863b86d2e96597125219dc754
-  vlm:
-    baseUrl: ""
-    serviceName: cosmos-reason
-    servicePort: 8000
-    model: nvidia/cosmos3-nano-reasoner
-    revision: e59a53c25979a090fa8706c9acc0c254a6e89b92
-    concurrency: 12
-  request:
-    timeoutSeconds: 180
-    # Planner responses require at most 4096 tokens; evidence and judgment
-    # responses are capped lower by the 12-atom rubric contract.
-    maxTokens: 4096
-    temperature: 0
-    retries: 2
-    validationAttempts: 12
-  videoFps: 2
-  judgeConcurrency: 8
-  maxCandidates: 100
-  queueTtlSeconds: 3600
-  maxQueuedJobs: 1000
-  maxQueuedJobsPerCollection: 100
-  mediaTransport: url
-  mediaMaxBytes: "33554432"
-  media:
-    # k8s_up.sh supplies the deployment bucket/prefix explicitly.
-    s3Allowlist: ""
-    allowedCredentialSecrets:
-      - s3-access-sa
-  worker:
-    pollSeconds: 1
-    leaseSeconds: 30
-    maxRuntimeSeconds: 3600
-    purgeIntervalSeconds: 300
-    dbPoolMinSize: 1
-    dbPoolMaxSize: 8
-    dbPoolAcquireTimeoutSeconds: 30
-    resources:
-      requests:
-        cpu: "1"
-        memory: 4Gi
-      limits:
-        cpu: "4"
-        memory: 8Gi
+  NVIDIA_API_KEY: "{{ .Env.NGC_API_KEY }}"
+  # CE1 OSS service configuration for video embeddings
+  COSMOS_EMBED_URI: "http://cosmos-embed.default.svc.cluster.local:8000"
 
 
 resources:
@@ -204,16 +75,11 @@ resources:
     cdnCpu: "250m"
 
 
-# cosmosEmbed: the in-cluster CE1 OSS service is installed from
-# cosmos-embed/values.yaml; the `name` / `ports`
-# fields below are referenced by visual-search/templates/deployment.yaml to
-# compose COSMOS_EMBED_NIM_URI at render time. `name` must match the actual
-# Kubernetes Service object created by the sub-chart (the helm release is
-# "cosmos-embed", and the sub-chart renders a service named after the release).
-# The `image` block is intentionally omitted - the sub-chart owns the image tag
-# (see cosmos-embed/values.yaml).
 cosmosEmbed:
   name: "cosmos-embed"
+  image:
+    repository: "nvcr.io/nvidia/blueprint/cosmos-embed1-oss"
+    tag: "1.2.0"
   ports:
     - name: http
       port: 8000
@@ -222,25 +88,7 @@ cosmosEmbed:
 visualSearch:
   name: "visual-search"
   image:
-    # Set both fields to the CDS API image built for this deployment.
-    repository: ""
-    tag: ""
+    repository: "nvcr.io/nvidia/blueprint/cosmos-dataset-search"
+    tag: "1.2.0"
   port: 8888
   containerPort: 8888
-
-metadataDb:
-  # PostgreSQL 17 + pg_textsearch (BM25). Built from cvds/docker/services/postgres/.
-  image: ""
-  db: cvds
-  user: cvds
-  # password: set via --set or METADATA_POSTGRES_PASSWORD env var in k8s_up.sh
-  storage:
-    size: 100Gi
-    storageClassName: high-perf-gp3
-  resources:
-    requests:
-      cpu: "500m"
-      memory: "1Gi"
-    limits:
-      cpu: "2"
-      memory: "4Gi"

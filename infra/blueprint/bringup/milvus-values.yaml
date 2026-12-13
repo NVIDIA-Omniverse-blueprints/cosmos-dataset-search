@@ -17,10 +17,13 @@
 image:
   all:
     repository: "milvusdb/milvus"
-    tag: "v2.6.4-gpu@sha256:9434b13b71f7e44ee2696293fa54556a2c337edf733d16da154b0b16789de8d0"
+    tag: "v2.4.4-gpu"
 
 minio:
   enabled: false
+
+log:
+  level: warn
 
 externalS3:
   enabled: true
@@ -38,10 +41,12 @@ serviceAccount:
   create: false
   name: "s3-access-sa"
 
-# Coordinator Nodes - v2.6.x uses mixCoordinator
-mixCoordinator:
+# Coordinator Nodes
+rootCoordinator:
   enabled: true
   replicas: 1
+  activeStandby:
+    enabled: true
   affinity:
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
@@ -52,24 +57,74 @@ mixCoordinator:
             values: ["milvus-query"]
   resources:
     requests:
-      cpu: 2
-      memory: 8Gi
+      cpu: 0.5
+      memory: 1Gi
     limits:
-      cpu: 4
-      memory: 16Gi
-
-# Disable individual coordinators (v2.6.x uses mixCoordinator)
-rootCoordinator:
-  enabled: false
+      cpu: 1
+      memory: 2Gi
 
 indexCoordinator:
-  enabled: false
+  enabled: true
+  replicas: 1
+  activeStandby:
+    enabled: true
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+        - matchExpressions:
+          - key: role
+            operator: NotIn
+            values: ["milvus-query"]
+  resources:
+    requests:
+      cpu: "0.25"
+      memory: 256Mi
+    limits:
+      cpu: "0.5"
+      memory: 0.5Gi
 
 queryCoordinator:
-  enabled: false
+  enabled: true
+  replicas: 1
+  activeStandby:
+    enabled: true
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+        - matchExpressions:
+          - key: role
+            operator: NotIn
+            values: ["milvus-query"]
+  resources:
+    requests:
+      cpu: "0.5"
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
 
 dataCoordinator:
-  enabled: false
+  enabled: true
+  replicas: 1
+  activeStandby:
+    enabled: true
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+        - matchExpressions:
+          - key: role
+            operator: NotIn
+            values: ["milvus-query"]
+  resources:
+    limits:
+      cpu: "1"
+      memory: 8Gi
+    requests:
+      cpu: "0.5"
+      memory: 4Gi
 
 # Proxy Configuration
 proxy:
@@ -90,70 +145,39 @@ proxy:
       cpu: "1"
       memory: 4Gi
 
-# Query Node Configuration - GPU-enabled on L4 for GPU_CAGRA index search
+# Query Node Configuration
 queryNode:
   replicas: 1
   image:
     repository: "milvusdb/milvus"
-    tag: "v2.6.4-gpu@sha256:9434b13b71f7e44ee2696293fa54556a2c337edf733d16da154b0b16789de8d0"
+    tag: "v2.4.4"  # CPU version for querynode
   nodeSelector:
-    role: cvs-gpu
+    role: milvus-query
+    memory-type: high
   tolerations:
-  - key: "nvidia.com/gpu"
-    operator: "Exists"
-    effect: "NoSchedule"
+  - key: "dedicated"
+    operator: "Equal"
+    value: "querynode"
+    effect: "NoExecute"
   resources:
     limits:
-      memory: 14Gi
-      nvidia.com/gpu: 1
+      cpu: "15"
+      memory: 120Gi
+      ephemeral-storage: "150Gi"
     requests:
-      memory: 8Gi
-      nvidia.com/gpu: 1
+      cpu: "12"
+      memory: 96Gi
+      ephemeral-storage: "100Gi"
   extraEnv:
     - name: GOGC
-      value: "10"
+      value: "14"
     - name: GOMEMLIMIT
-      value: "14GiB"
+      value: "110GiB"
     - name: KNOWHERE_ENABLE_GPU
-      value: "true"
-    - name: MILVUS_ENABLE_GPU
-      value: "true"
+      value: "false"
 
-# Data Node Configuration - v2.6.x handles GPU indexing (replaces indexNode).
-# cpu request must fit alongside EKS system pods (~580m kubelet/cni/csi) on the
-# g6.xlarge cvs-gpu nodegroup (3920m allocatable). 3000m leaves headroom.
+# Data Node Configuration
 dataNode:
-  replicas: 1
-  nodeSelector:
-    role: cvs-gpu  # GPU nodes for GPU_CAGRA indexing
-  resources:
-    limits:
-      cpu: "3500m"
-      memory: 12Gi
-      nvidia.com/gpu: 1
-      ephemeral-storage: "40Gi"
-    requests:
-      cpu: "3000m"
-      memory: 12Gi
-      nvidia.com/gpu: 1
-      ephemeral-storage: "40Gi"
-  extraEnv:
-    - name: GOGC
-      value: "50"
-    - name: GOMEMLIMIT
-      value: "12GiB"
-    - name: MEM_LIMIT
-      value: "12Gi"
-    - name: KNOWHERE_ENABLE_GPU
-      value: "true"  # Enable GPU for CAGRA indexing
-
-# Index Node Configuration - DISABLED for v2.6.x (uses streaming)
-indexNode:
-  enabled: false
-
-# Streaming Node - v2.6.x architecture component
-streamingNode:
-  enabled: true
   replicas: 1
   affinity:
     nodeAffinity:
@@ -165,14 +189,46 @@ streamingNode:
             values: ["milvus-query"]
   resources:
     requests:
-      cpu: 2
-      memory: 8Gi
+      cpu: 6
+      memory: 24Gi
+      ephemeral-storage: "40Gi"
     limits:
-      cpu: 4
-      memory: 16Gi
+      cpu: 8
+      memory: 31Gi
+      ephemeral-storage: "40Gi"
   extraEnv:
-    - name: CUDA_VISIBLE_DEVICES
-      value: ""  # Disable GPU for streaming node
+    - name: GOGC
+      value: "50"
+    - name: GOMEMLIMIT
+      value: "24GiB"
+    - name: MEM_LIMIT
+      value: "24Gi"
+
+# Index Node Configuration
+indexNode:
+  replicas: 1
+  nodeSelector:
+    role: cvs-gpu
+  resources:
+    limits:
+      cpu: "3500m"
+      memory: 12Gi
+      nvidia.com/gpu: 1
+      ephemeral-storage: "40Gi"
+    requests:
+      cpu: "3500m"
+      memory: 12Gi
+      nvidia.com/gpu: 1
+      ephemeral-storage: "40Gi"
+  extraEnv:
+    - name: GOGC
+      value: "50"
+    - name: GOMEMLIMIT
+      value: "12GiB"
+    - name: MEM_LIMIT
+      value: "12Gi"
+    - name: KNOWHERE_ENABLE_GPU
+      value: "true"
 
 # Storage Configuration
 etcd:
@@ -254,15 +310,11 @@ extraConfigFiles:
     dataCoord:
       import:
         taskRetention: 1800
-        maxSizeInMBPerImportTask: 8192
-        filesPerPreImportTask: 2
     queryCoord:
       memoryUsageMaxDifferencePercentage: 10
-    dataNode:
-      import:
-        readBufferSizeInMB: 32
+    indexNode:
       scheduler:
-        buildParallel: 1
+        buildParallel: 8
     queryNode:
       enableDisk: true
       adapt_for_cpu: true
@@ -273,7 +325,4 @@ extraConfigFiles:
         scalarIndex: true
         growingMmapEnabled: true
     segment:
-      maxSize: 2048m
-    gpu:
-      initMemSize: 6144
-      maxMemSize: 10240
+      maxSize: 4Gi

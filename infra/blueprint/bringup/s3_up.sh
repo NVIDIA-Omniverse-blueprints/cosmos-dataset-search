@@ -14,8 +14,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-set -eo pipefail
-
 # Resolve the directory of this script:
 # Push into the script directory so that all relative paths work:
 # Ensure we pop back to the original directory on exit or error:
@@ -32,31 +30,14 @@ else
   exit 1
 fi
 
-SERVICE_ACCOUNT_NAME="s3-access-sa"
-NAMESPACE="default"
-POLICY_NAME="EKS-S3AccessPolicy-$CLUSTER_NAME"
-
-aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$AWS_REGION"
-
-# Probe the same API resource eksctl reads before touching IAM or IRSA. The
-# endpoint can be temporarily unavailable even after earlier cluster setup
-# succeeded. A missing account is normal on first setup; transport/auth errors
-# must recover or stop this run before existing resources are changed.
-for attempt in {1..12}; do
-  if kubectl get serviceaccount "$SERVICE_ACCOUNT_NAME" \
-    --namespace "$NAMESPACE" --ignore-not-found --request-timeout=30s -o name >/dev/null; then
-    break
-  fi
-  if [ "$attempt" -eq 12 ]; then
-    echo "Error: Kubernetes API for $CLUSTER_NAME did not serve $NAMESPACE/$SERVICE_ACCOUNT_NAME after 12 attempts; S3/IRSA setup stopped." >&2
-    exit 1
-  fi
-  echo "Waiting for Kubernetes API access to $NAMESPACE/$SERVICE_ACCOUNT_NAME (${attempt}/12)..." >&2
-  sleep 5
-done
+aws eks update-kubeconfig --name $CLUSTER_NAME --region $AWS_REGION
 
 ### Now we need to create an s3 bucket and upload tiny-imagenet to it.
 eksctl utils associate-iam-oidc-provider --region=$AWS_REGION --cluster=$CLUSTER_NAME
+
+SERVICE_ACCOUNT_NAME="s3-access-sa"
+NAMESPACE="default"
+POLICY_NAME="EKS-S3AccessPolicy-$CLUSTER_NAME"
 
 # Attempt to create the S3 bucket and handle if it already exists
 echo "Creating the S3 bucket..."
@@ -111,67 +92,7 @@ else
     --approve
 fi
 
-# Define the S3 access policy. The main bucket is used by the cluster, while
-# CUSTOM_S3_BUCKET_NAME/CUSTOM_S3_FOLDER may point at read-only source assets
-# whose presigned URLs are returned to API clients at search time.
-CUSTOM_SOURCE_POLICY_STATEMENTS=""
-if [ -n "${CUSTOM_S3_BUCKET_NAME:-}" ] && [ "$CUSTOM_S3_BUCKET_NAME" != "$S3_BUCKET_NAME" ]; then
-  CUSTOM_S3_PREFIX="${CUSTOM_S3_FOLDER:-}"
-  CUSTOM_S3_PREFIX="${CUSTOM_S3_PREFIX#/}"
-  CUSTOM_S3_PREFIX="${CUSTOM_S3_PREFIX%/}"
-
-  if [ -n "$CUSTOM_S3_PREFIX" ]; then
-    CUSTOM_SOURCE_POLICY_STATEMENTS=$(cat <<EOF
-    ,
-    {
-      "Sid": "AllowReadCustomS3Source",
-      "Effect": "Allow",
-      "Action": [
-        "s3:GetObject"
-      ],
-      "Resource": [
-        "arn:aws:s3:::$CUSTOM_S3_BUCKET_NAME/$CUSTOM_S3_PREFIX/*"
-      ]
-    },
-    {
-      "Sid": "AllowListCustomS3Source",
-      "Effect": "Allow",
-      "Action": [
-        "s3:ListBucket"
-      ],
-      "Resource": [
-        "arn:aws:s3:::$CUSTOM_S3_BUCKET_NAME"
-      ],
-      "Condition": {
-        "StringLike": {
-          "s3:prefix": [
-            "$CUSTOM_S3_PREFIX/*"
-          ]
-        }
-      }
-    }
-EOF
-)
-  else
-    CUSTOM_SOURCE_POLICY_STATEMENTS=$(cat <<EOF
-    ,
-    {
-      "Sid": "AllowReadCustomS3Source",
-      "Effect": "Allow",
-      "Action": [
-        "s3:GetObject",
-        "s3:ListBucket"
-      ],
-      "Resource": [
-        "arn:aws:s3:::$CUSTOM_S3_BUCKET_NAME",
-        "arn:aws:s3:::$CUSTOM_S3_BUCKET_NAME/*"
-      ]
-    }
-EOF
-)
-  fi
-fi
-
+# Define the S3 access policy
 POLICY_DOCUMENT=$(cat <<EOF
 {
   "Version": "2012-10-17",
@@ -187,18 +108,7 @@ POLICY_DOCUMENT=$(cat <<EOF
         "arn:aws:s3:::$S3_BUCKET_NAME",
         "arn:aws:s3:::$S3_BUCKET_NAME/*"
       ]
-    },
-    {
-      "Sid": "ManageCVDSImportStaging",
-      "Effect": "Allow",
-      "Action": [
-        "s3:DeleteObject",
-        "s3:AbortMultipartUpload"
-      ],
-      "Resource": [
-        "arn:aws:s3:::$S3_BUCKET_NAME/cvds-imports/*"
-      ]
-    }$CUSTOM_SOURCE_POLICY_STATEMENTS
+    }
   ]
 }
 EOF
@@ -243,26 +153,7 @@ if [ -z "$ROLE_NAME" ]; then
 fi
 
 echo "IAM role associated with the service account: $ROLE_NAME"
-
-# Tear down a pre-existing IRSA from an earlier pipeline run (or local retry)
-# so the create below doesn't conflict. We check via the CloudFormation stack
-# name rather than `eksctl get iamserviceaccount`, because `eksctl get` (and
-# more importantly `eksctl delete iamserviceaccount`) does an HTTP GET against
-# /api/v1/namespaces/<ns>/serviceaccounts/<name> on the cluster API server to
-# verify the K8s ServiceAccount before touching CloudFormation. On a freshly
-# created EKS cluster the API endpoint can take well past the eksctl 60s
-# default to start serving, which causes a `context deadline exceeded` and
-# the whole bringup-s3 stage exits 1 even though there was nothing to delete.
-# Checking the CloudFormation stack directly is cluster-API-free and so safe
-# on a brand-new cluster.
-IRSA_STACK="eksctl-${CLUSTER_NAME}-addon-iamserviceaccount-${NAMESPACE}-${SERVICE_ACCOUNT_NAME}"
-if aws cloudformation describe-stacks --region "$AWS_REGION" --stack-name "$IRSA_STACK" >/dev/null 2>&1; then
-  echo "Existing IRSA stack $IRSA_STACK found; deleting via eksctl..."
-  eksctl delete iamserviceaccount --name "$SERVICE_ACCOUNT_NAME" --namespace "$NAMESPACE" --cluster "$CLUSTER_NAME" --wait
-else
-  echo "No existing IRSA stack for $SERVICE_ACCOUNT_NAME (fresh cluster); skipping delete"
-fi
-
+eksctl delete iamserviceaccount --name $SERVICE_ACCOUNT_NAME --namespace $NAMESPACE --cluster $CLUSTER_NAME --wait
 # Create the serviceaccount
 eksctl create iamserviceaccount \
   --name $SERVICE_ACCOUNT_NAME \

@@ -97,7 +97,7 @@ class CollectionIngestor:
     
     def ingest_collection(self) -> str:
         """Create collection and ingest videos, return collection ID."""
-        LOGGER.info("Starting CDS collection ingestion")
+        LOGGER.info("Starting CVDS collection ingestion")
         LOGGER.info("Configuration: dataset=%s, pipeline=%s", 
                    self.config.dataset_name or self.config.dataset_file,
                    self.config.pipeline_id)

@@ -19,6 +19,7 @@ import traceback
 from http import HTTPStatus
 from typing import ByteString, Callable, Dict, Union
 
+import exceptiongroup
 from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -35,18 +36,12 @@ from .common.models import ErrorResponse
 from .config import settings
 from .logger import logger
 from .v1.main import app as app_v1
-from .version import API_VERSION
-
-try:
-    from builtins import ExceptionGroup
-except ImportError:  # Python 3.10 uses the AnyIO exception-group backport.
-    from exceptiongroup import ExceptionGroup
 
 app = FastAPI(
     title="Visual Indexing and Search µService",
     description="Service for indexing and querying of "
     "collections of image and video data for RAG applications",
-    version=API_VERSION,
+    version="Latest version: 1.0.0-rc",
     servers=[
         {
             "name": "#sw-cvcore-visual-search",
@@ -138,7 +133,7 @@ def handle_unhandled_exception(request: Request, exc: Exception) -> Response:
     traceback.print_exception(exc)
     logger.error(traceback.format_exception(exc))
 
-    if isinstance(exc, ExceptionGroup):
+    if isinstance(exc, exceptiongroup.ExceptionGroup):
         exc_detail = ",".join(
             [f"{type(e).__name__}: {e}" for _, e in enumerate(exc.exceptions)]
         )
@@ -206,7 +201,7 @@ app.mount("/v1", app_v1)
     response_description="Return HTTP Status Code 200 (OK)",
     status_code=status.HTTP_200_OK,
 )
-async def get_health() -> str:
+def get_health() -> str:
     # Perform a health check
     return "OK"
 

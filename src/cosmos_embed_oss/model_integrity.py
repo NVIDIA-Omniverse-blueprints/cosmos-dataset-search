@@ -92,27 +92,13 @@ def verify_model_snapshot(model_dir: str | Path) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("model_dir", nargs="?")
-    parser.add_argument("--model-id", default=MODEL_ID)
-    parser.add_argument("--revision", default=MODEL_REVISION)
-    parser.add_argument(
-        "--source-only",
-        action="store_true",
-        help="Check the approved model ID and revision before downloading",
-    )
+    parser.add_argument("model_dir")
     args = parser.parse_args()
-    if args.source_only and args.model_dir:
-        parser.error("--source-only does not accept a model directory")
-    if not args.source_only and not args.model_dir:
-        parser.error("a model directory is required unless --source-only is used")
     try:
-        validate_model_source(args.model_id, args.revision)
-        if not args.source_only:
-            verify_model_snapshot(args.model_dir)
+        verify_model_snapshot(args.model_dir)
     except (ModelIntegrityError, OSError) as error:
         parser.exit(1, f"CE1 model verification failed: {error}\n")
-    subject = "model source" if args.source_only else "model snapshot"
-    print(f"Verified {subject}: {MODEL_ID}@{MODEL_REVISION}")
+    print(f"Verified {MODEL_ID}@{MODEL_REVISION}")
 
 
 if __name__ == "__main__":

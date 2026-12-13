@@ -22,10 +22,10 @@ import numpy.typing as npt
 import torch
 import torch.nn as nn
 import torch.optim as optim
+from haystack import component
 from numpy import dtype, ndarray
 from torch.utils.data import DataLoader, TensorDataset
 
-from haystack import component
 from src.haystack.serializer import SerializerMixin
 
 
@@ -69,10 +69,6 @@ class LinearProbe(nn.Module):
         y: npt.NDArray[np.bool_],
         nb_epochs: int = 1000,
     ) -> None:
-        if X.ndim != 2 or X.shape[1] != self.embedding_size:
-            raise ValueError(
-                f"Labelled embedding dimension must match grounding dimension {self.embedding_size}."
-            )
         loader = self._create_dataloaders(X=X, y=y)
         self.train()
 

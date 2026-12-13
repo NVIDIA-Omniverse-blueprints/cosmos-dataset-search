@@ -24,37 +24,20 @@ from pathlib import Path
 from typing import Any
 
 FFPROBE_TIMEOUT_SECONDS = 15.0
-# Service allocation/safety envelope, shared with SimpleDecoder's cache limits.
-# This is not a claim about the maximum resolution supported by every NVDEC GPU.
 GPU_DECODER_MAX_HEIGHT = 2160
 GPU_DECODER_MAX_WIDTH = 4096
 UNSAFE_RANDOM_ACCESS_FORMATS = {"matroska", "webm"}
 # Match FFmpeg2NvCodecId in the pinned PyNvVideoCodec 2.2.3 public source.
 # Reject unmapped codecs before reconfiguring a cached native decoder: a failed
 # H.264-to-FFV1 reconfiguration can crash later while that decoder is destroyed.
-GPU_DECODER_CODECS = frozenset(
-    {
-        "mpeg1video",
-        "mpeg2video",
-        "mpeg4",
-        "wmv3",
-        "vc1",
-        "h264",
-        "hevc",
-        "vp8",
-        "vp9",
-        "mjpeg",
-        "av1",
-    }
-)
+GPU_DECODER_CODECS = frozenset({
+    "mpeg1video", "mpeg2video", "mpeg4", "wmv3", "vc1", "h264", "hevc",
+    "vp8", "vp9", "mjpeg", "av1",
+})
 
 
 class GpuDecodeUnsupported(RuntimeError):
     """Raised when media cannot safely enter the GPU decoder."""
-
-
-class GpuDecodeUnavailable(RuntimeError):
-    """Raised when a dependency needed for safe decoding is unavailable."""
 
 
 @dataclass(frozen=True)
@@ -101,8 +84,8 @@ def probe_gpu_video_input(media_path: Path) -> VideoStreamMetadata:
             timeout=FFPROBE_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise GpuDecodeUnavailable(
-            "video metadata inspection is unavailable"
+        raise GpuDecodeUnsupported(
+            "video metadata could not be inspected safely"
         ) from error
 
     if result.returncode != 0:

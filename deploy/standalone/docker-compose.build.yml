@@ -22,16 +22,10 @@ services:
   # ================================================
 
   validate-env:
-    image: python@sha256:8c97ebedc32fd60935cdf5992e935753e2a0f98231830028050e1e04bd3c13c2
+    image: bash
     pull_policy: always
     working_dir: /workspace
     volumes:
-      - type: bind
-        source: ../../src/cosmos_embed_oss
-        target: /validation/ce1-integrity
-        read_only: true
-        bind:
-          create_host_path: false
       - ./:/workspace
       - ${HOME}/.docker:/root/.docker:ro
       - type: bind
@@ -50,10 +44,12 @@ services:
         source: ce1-oss-hf-cache
         target: /validation/huggingface
         read_only: true
-    entrypoint: ["/bin/bash"]
+    entrypoint: ["/usr/local/bin/bash"]
     command: ["/workspace/scripts/validate_env.sh"]
     environment:
-      - DATA_DIR=${DATA_DIR}
+      - NVIDIA_API_KEY=${NVIDIA_API_KEY:-}
+      - DATA_DIR=${DATA_DIR:-}
+      - DATA_DIR_VALIDATION_PATH=/validation/data
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:-test}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-test}
       - AWS_ENDPOINT_URL=${AWS_ENDPOINT_URL:-http://localstack:4566}
@@ -61,8 +57,8 @@ services:
       - GUNICORN_WORKERS=${GUNICORN_WORKERS:-2}
       - GUNICORN_TIMEOUT=${GUNICORN_TIMEOUT:-600}
       - MAX_DOCS_PER_UPLOAD=${MAX_DOCS_PER_UPLOAD:-1000}
-      - DATA_DIR_VALIDATION_PATH=/validation/data
       - COSMOS_EMBED_SERVICE_MODE=${COSMOS_EMBED_SERVICE_MODE:-oss}
+      - COSMOS_EMBED_GPUS=${COSMOS_EMBED_GPUS:-1}
       - COSMOS_EMBED_BACKEND=${COSMOS_EMBED_BACKEND:-pytorch}
       - COSMOS_EMBED_MODEL_PATH=${COSMOS_EMBED_MODEL_PATH:-/models/cosmos-embed1}
       - COSMOS_EMBED_WEIGHTS_DIR=${COSMOS_EMBED_WEIGHTS_DIR:-}
@@ -74,52 +70,23 @@ services:
       - COSMOS_EMBED_MAX_MEDIA_BYTES=${COSMOS_EMBED_MAX_MEDIA_BYTES:-100663296}
       - COSMOS_EMBED_MODEL_HOST_PATH=${COSMOS_EMBED_MODEL_HOST_PATH:-${HOME}/.cache/cosmos-embed1}
       - COSMOS_EMBED_MODEL_VALIDATION_PATH=/validation/cosmos-embed-model
-      - COSMOS_EMBED_MODEL_INTEGRITY_CHECKER=/validation/ce1-integrity/model_integrity.py
       - COSMOS_EMBED_HF_CACHE_VALIDATION_PATH=/validation/huggingface
-      - HF_HOME=${HF_HOME:-/home/appuser/.cache/huggingface}
-      - HF_HUB_CACHE=${HF_HUB_CACHE:-${HUGGINGFACE_HUB_CACHE:-${HF_HOME:-/home/appuser/.cache/huggingface}/hub}}
-      - HUGGINGFACE_HUB_CACHE=${HF_HUB_CACHE:-${HUGGINGFACE_HUB_CACHE:-${HF_HOME:-/home/appuser/.cache/huggingface}/hub}}
+      - HF_HOME=${HF_HOME:-}
+      - HF_HUB_CACHE=${HF_HUB_CACHE:-}
+      - HUGGINGFACE_HUB_CACHE=${HUGGINGFACE_HUB_CACHE:-}
       - HF_TOKEN=${HF_TOKEN:-}
       - HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN:-}
-      - COSMOS_EMBED_GPUS=${COSMOS_EMBED_GPUS:-1}
-      - NIM_TRITON_LOG_VERBOSE=${NIM_TRITON_LOG_VERBOSE:-0}
-      - VECTOR_DB_BACKEND=${VECTOR_DB_BACKEND:-milvus}
-      - LANCEDB_URI=${LANCEDB_URI:-/app/data/lancedb}
-      - MILVUS_IMAGE=${MILVUS_IMAGE:-milvusdb/milvus:v2.6.4-gpu@sha256:9434b13b71f7e44ee2696293fa54556a2c337edf733d16da154b0b16789de8d0}
-      - MILVUS_ENABLE_GPU=${MILVUS_ENABLE_GPU:-true}
       - MILVUS_CUDA_VISIBLE_DEVICES=${MILVUS_CUDA_VISIBLE_DEVICES:-0}
-      - COSMOS_EMBED_NIM_URI=${COSMOS_EMBED_URI:-${COSMOS_EMBED_NIM_URI:-http://cosmos-embed:8000}}
-      - CRADIO_V4_NIM_URI=${CRADIO_V4_NIM_URI:-http://cradio-v4-nim:8000}
-      - COSMOS_REASON_URL=${COSMOS_REASON_URL:-http://cosmos-reason:8000}
-      - COSMOS_REASON_GPUS=${COSMOS_REASON_GPUS:-1}
-      - CAPTION_EMBED_NIM_URL=${CAPTION_EMBED_NIM_URL:-http://caption-embedding-nim:8000}
-      - CAPTION_EMBED_NIM_IMAGE=${CAPTION_EMBED_IMAGE:-docker.io/vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1}
-      - CAPTION_EMBED_NIM_GPUS=${CAPTION_EMBED_NIM_GPUS:-1}
-      - CAPTION_EMBED_PROVIDER=${CAPTION_EMBED_PROVIDER:-nemotron3}
-      - CAPTION_EMBED_MODEL=${CAPTION_EMBED_MODEL:-nvidia/Nemotron-3-Embed-8B-BF16}
-      - CAPTION_EMBED_NIM_API_KEY=${CAPTION_EMBED_NIM_API_KEY:-}
-      - CAPTION_EMBED_DIM=${CAPTION_EMBED_DIM:-4096}
-      - CAPTION_EMBED_ENDPOINT_PATH=${CAPTION_EMBED_ENDPOINT_PATH:-/v2/embed}
-      - CAPTION_EMBED_HEALTH_PATH=${CAPTION_EMBED_HEALTH_PATH:-/health}
-      - CAPTION_EMBED_REQUEST_FORMAT=${CAPTION_EMBED_REQUEST_FORMAT:-cohere_v2}
-      - CAPTION_EMBED_BATCH=${CAPTION_EMBED_BATCH:-64}
-      - CAPTION_EMBED_EMBEDDING_TYPE=${CAPTION_EMBED_EMBEDDING_TYPE:-float}
-      - CAPTION_EMBED_MODALITY=${CAPTION_EMBED_MODALITY:-}
-      - CAPTION_EMBED_QUERY_INPUT_TYPE=${CAPTION_EMBED_QUERY_INPUT_TYPE:-query}
-      - CAPTION_EMBED_PASSAGE_INPUT_TYPE=${CAPTION_EMBED_PASSAGE_INPUT_TYPE:-document}
-      - CAPTION_EMBED_QUERY_PREFIX=${CAPTION_EMBED_QUERY_PREFIX:-}
-      - CAPTION_EMBED_PASSAGE_PREFIX=${CAPTION_EMBED_PASSAGE_PREFIX:-}
-      - CAPTION_EMBED_TRUNCATE=${CAPTION_EMBED_TRUNCATE:-END}
-      - NIM_LOG_LEVEL=${NIM_LOG_LEVEL:-DEFAULT}
+      - COSMOS_EMBED_URI=${COSMOS_EMBED_URI:-http://cosmos-embed:8000}
       - VISUAL_SEARCH_LOG_LEVEL=${VISUAL_SEARCH_LOG_LEVEL:-DEBUG}
-      - ALLOWED_PIPELINES=${ALLOWED_PIPELINES:-cosmos_video_search_milvus,cosmos_pyramidal_video_search_milvus,cosmos_multicam_video_search_milvus,cradio_pyramid_v4_image_search_milvus,cradio_simple_v4_image_search_milvus}
+      - ALLOWED_PIPELINES=${ALLOWED_PIPELINES:-cosmos_video_search_milvus}
 
   # ================================================
   # Infrastructure Services
   # ================================================
   etcd:
     container_name: milvus-etcd
-    image: quay.io/coreos/etcd:v3.5.5@sha256:89b6debd43502d1088f3e02f39442fd3e951aa52bee846ed601cf4477114b89e
+    image: quay.io/coreos/etcd:v3.5.5
     environment:
       - ETCD_AUTO_COMPACTION_MODE=revision
       - ETCD_AUTO_COMPACTION_RETENTION=1000
@@ -143,7 +110,7 @@ services:
 
   milvus:
     container_name: milvus
-    image: ${MILVUS_IMAGE:-milvusdb/milvus:v2.6.4-gpu@sha256:9434b13b71f7e44ee2696293fa54556a2c337edf733d16da154b0b16789de8d0}
+    image: milvusdb/milvus:v2.4.4-gpu
     command: ["milvus", "run", "standalone"]
     runtime: nvidia
     deploy:
@@ -159,8 +126,7 @@ services:
       - ETCD_ENDPOINTS=etcd:2379
       - MINIO_ACCESS_KEY_ID=${MINIO_ACCESS_KEY_ID:-test}
       - MINIO_SECRET_ACCESS_KEY=${MINIO_SECRET_ACCESS_KEY:-test}
-      # GPU CAGRA Indexing
-      - KNOWHERE_ENABLE_GPU=${MILVUS_ENABLE_GPU:-true}
+      # GPU Memory Management for CAGRA
       - CUDA_VISIBLE_DEVICES=${MILVUS_CUDA_VISIBLE_DEVICES:-0}
     volumes:
       - milvus_data:/var/lib/milvus
@@ -187,7 +153,7 @@ services:
       - cvds
 
   cosmos-embed-cache-init:
-    image: ${COSMOS_EMBED_IMAGE:?Set COSMOS_EMBED_IMAGE to your CE1 image}
+    image: ${COSMOS_EMBED_IMAGE:-cvds-cosmos-embed-oss-pytorch:local}
     user: root
     cap_drop:
       - ALL
@@ -203,15 +169,15 @@ services:
         "chown",
         "-R",
         "appuser:appuser",
-        "${HF_HOME:-/home/appuser/.cache/huggingface}",
+        "/home/appuser/.cache/huggingface",
       ]
     volumes:
       - type: volume
         source: ce1-oss-hf-cache
-        target: ${HF_HOME:-/home/appuser/.cache/huggingface}
+        target: /home/appuser/.cache/huggingface
 
   cosmos-embed:
-    image: ${COSMOS_EMBED_IMAGE:?Set COSMOS_EMBED_IMAGE to your CE1 image}
+    image: ${COSMOS_EMBED_IMAGE:-cvds-cosmos-embed-oss-pytorch:local}
     container_name: cosmos-embed
     runtime: nvidia
     # ── expose one GPU in dev; in CI you can stub with 0
@@ -236,8 +202,9 @@ services:
           create_host_path: false
       - type: volume
         source: ce1-oss-hf-cache
-        target: ${HF_HOME:-/home/appuser/.cache/huggingface}
+        target: /home/appuser/.cache/huggingface
     environment:
+      - NGC_API_KEY=${COSMOS_EMBED_NGC_API_KEY:-${NVIDIA_API_KEY:-}}
       - COSMOS_EMBED_BACKEND=${COSMOS_EMBED_BACKEND:-pytorch}
       - COSMOS_EMBED_GPU_FRAMES=${COSMOS_EMBED_GPU_FRAMES:-true}
       - COSMOS_EMBED_GPU_VIDEO=${COSMOS_EMBED_GPU_VIDEO:-true}
@@ -245,11 +212,6 @@ services:
       - COSMOS_EMBED_WEIGHTS_DIR=${COSMOS_EMBED_WEIGHTS_DIR:-}
       - COSMOS_EMBED_MODEL_VARIANT=${COSMOS_EMBED_MODEL_VARIANT:-224p}
       - COSMOS_EMBED_PREPARATION_WORKERS=${COSMOS_EMBED_PREPARATION_WORKERS:-8}
-      - COSMOS_EMBED_IMAGE_DECODER_CPU_THREADS=${COSMOS_EMBED_IMAGE_DECODER_CPU_THREADS:-4}
-      - COSMOS_EMBED_MAX_INFLIGHT_REQUESTS=${COSMOS_EMBED_MAX_INFLIGHT_REQUESTS:-4}
-      - COSMOS_EMBED_MAX_CONNECTIONS=${COSMOS_EMBED_MAX_CONNECTIONS:-32}
-      - COSMOS_EMBED_HTTP_TIMEOUT_SECONDS=${COSMOS_EMBED_HTTP_TIMEOUT_SECONDS:-30}
-      - COSMOS_EMBED_BODY_TIMEOUT_SECONDS=${COSMOS_EMBED_BODY_TIMEOUT_SECONDS:-60}
       - COSMOS_EMBED_SDPA=${COSMOS_EMBED_SDPA:-true}
       - COSMOS_EMBED_TORCH_COMPILE=${COSMOS_EMBED_TORCH_COMPILE:-true}
       - COSMOS_EMBED_ALLOW_HF_DOWNLOAD=${COSMOS_EMBED_ALLOW_HF_DOWNLOAD:-false}
@@ -264,8 +226,8 @@ services:
       - COSMOS_EMBED_PRESIGNED_URL_ALLOWED_HTTP_ORIGINS=${COSMOS_EMBED_PRESIGNED_URL_ALLOWED_HTTP_ORIGINS:-}
       - COSMOS_EMBED_SERVICE_VERSION=${COSMOS_EMBED_SERVICE_VERSION:-1.2.0}
       - HF_HOME=${HF_HOME:-/home/appuser/.cache/huggingface}
-      - HF_HUB_CACHE=${HF_HUB_CACHE:-${HUGGINGFACE_HUB_CACHE:-${HF_HOME:-/home/appuser/.cache/huggingface}/hub}}
-      - HUGGINGFACE_HUB_CACHE=${HF_HUB_CACHE:-${HUGGINGFACE_HUB_CACHE:-${HF_HOME:-/home/appuser/.cache/huggingface}/hub}}
+      - HF_HUB_CACHE=${HF_HUB_CACHE:-}
+      - HUGGINGFACE_HUB_CACHE=${HUGGINGFACE_HUB_CACHE:-}
       - HF_TOKEN=${HF_TOKEN:-}
       - HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN:-}
     healthcheck:
@@ -287,246 +249,32 @@ services:
       cosmos-embed-cache-init:
         condition: service_completed_successfully
 
-
-  cradio-v4-nim:
-    image: ${CRADIO_V4_NIM_IMAGE:?Set CRADIO_V4_NIM_IMAGE to your C-Radio v4 image}
-    container_name: cradio-v4-nim
-    restart: unless-stopped
-    runtime: nvidia
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: ${CRADIO_V4_NIM_GPUS:-1}
-              capabilities: [gpu]
-    ipc: host
-    ports:
-      - "8001:8000"
-    volumes:
-      - c-radio-v4-runtime-cache:/var/cache/cradio
-    environment:
-      - NIM_HTTP_API_PORT=8000
-      - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/health/ready', timeout=5).read()"]
-      interval: 30s
-      timeout: 10s
-      start_period: 300s
-      retries: 20
-    networks:
-      - cvds
-    depends_on:
-      validate-env:
-        condition: service_completed_successfully
-
-  # One shared OSS CR3 service (Nano by default) serves captions, query rewriting,
-  # multicam camera advice, and the refinement worker's VLM role.
-  cosmos-reason:
-    image: ${COSMOS_REASON_IMAGE:-vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1}
-    container_name: cosmos-reason
-    entrypoint: [vllm]
-    command:
-      - "serve"
-      - "${COSMOS_REASON_CHECKPOINT:-nvidia/Cosmos3-Nano}"
-      - "--revision"
-      - "${COSMOS_REASON_REVISION:-e59a53c25979a090fa8706c9acc0c254a6e89b92}"
-      - "--served-model-name"
-      - "${COSMOS_REASON_MODEL:-nvidia/cosmos3-nano-reasoner}"
-      - "--tensor-parallel-size"
-      - "${COSMOS_REASON_GPUS:-1}"
-      - "--reasoning-config"
-      - '{"reasoning_start_str":"<think>","reasoning_end_str":"</think>"}'
-      - "--mm-encoder-tp-mode"
-      - "data"
-      - "--async-scheduling"
-      - "--media-io-kwargs"
-      - "{\"video\":{\"num_frames\":-1}}"
-      - "--trust-request-mm-kwargs"
-      - "--max-model-len"
-      - "32768"
-      - "--max-num-seqs"
-      - "1"
-      - "--dtype"
-      - "bfloat16"
-      - "--gpu-memory-utilization"
-      - "0.88"
-      - "--host"
-      - "0.0.0.0"
-      - "--port"
-      - "8000"
-    runtime: nvidia
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: ${COSMOS_REASON_GPUS:-1}
-              capabilities: [gpu]
-    shm_size: 32g
-    ports:
-      - "8002:8000"
-    volumes:
-      - cosmos-reason-cache:/models/hf
-    environment:
-      - HF_HOME=/models/hf
-      - HF_HUB_DISABLE_TELEMETRY=1
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000${COSMOS_REASON_HEALTH_PATH:-/health}"]
-      interval: 30s
-      timeout: 10s
-      start_period: 600s
-      retries: 60
-    networks:
-      - cvds
-    depends_on:
-      validate-env:
-        condition: service_completed_successfully
-
-  caption-embedding-nim:
-    container_name: caption-embedding-oss
-    image: ${CAPTION_EMBED_IMAGE:-docker.io/vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1}
-    runtime: nvidia
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: ${CAPTION_EMBED_NIM_GPUS:-1}
-              capabilities: [gpu]
-    shm_size: 16g
-    ports:
-      - "8003:8000"
-    entrypoint: ["vllm", "serve"]
-    command:
-      - nvidia/Nemotron-3-Embed-8B-BF16
-      - --revision
-      - d1f2f25730bbd775b99b29185134bc86653bf2d1
-      - --served-model-name
-      - nvidia/Nemotron-3-Embed-8B-BF16
-      - --runner
-      - pooling
-      - --dtype
-      - bfloat16
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8000"
-      - --max-model-len
-      - "32768"
-      - --max-num-seqs
-      - "16"
-      - --gpu-memory-utilization
-      - "0.90"
-    environment:
-      HF_HOME: /model-cache
-      HF_TOKEN: ${HF_TOKEN:-}
-      VLLM_WORKER_MULTIPROC_METHOD: spawn
-    volumes:
-      - nemotron-model-cache:/model-cache
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
-      interval: 30s
-      timeout: 10s
-      start_period: 300s
-      retries: 60
-    networks:
-      - cvds
-    depends_on:
-      validate-env:
-        condition: service_completed_successfully
-
-  # ================================================
-  # Metadata Database (PostgreSQL)
-  # ================================================
-
-  metadata-db:
-    image: ${METADATA_POSTGRES_IMAGE:?Set METADATA_POSTGRES_IMAGE to your PostgreSQL image}
-    container_name: cvds-metadata-db
-    environment:
-      POSTGRES_DB: ${METADATA_POSTGRES_DB:-cvds}
-      POSTGRES_USER: ${METADATA_POSTGRES_USER:-cvds}
-      POSTGRES_PASSWORD: ${METADATA_POSTGRES_PASSWORD:-cvds}
-    volumes:
-      - metadata_db_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${METADATA_POSTGRES_USER:-cvds} -d ${METADATA_POSTGRES_DB:-cvds}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    networks:
-      - cvds
-    depends_on:
-      validate-env:
-        condition: service_completed_successfully
-
   # ================================================
   # Core Services (Built locally)
   # ================================================
 
   visual-search:
-    image: ${CDS_IMAGE:?Set CDS_IMAGE to the CDS image you built}
+    image: ${VISUAL_SEARCH_IMAGE:-visual-search:local}
+    build:
+      context: ../..
+      dockerfile: docker/services/visual-search.Dockerfile
     container_name: visual-search
     environment:
       GUNICORN_PORT: ${GUNICORN_PORT:-8888}
       GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
       GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-600}
       MAX_DOCS_PER_UPLOAD: ${MAX_DOCS_PER_UPLOAD:-100}
-      VECTOR_DB_BACKEND: ${VECTOR_DB_BACKEND:-milvus}
-      LANCEDB_URI: ${LANCEDB_URI:-/app/data/lancedb}
       MILVUS_DOCUMENT_STORE_URI: ${MILVUS_DOCUMENT_STORE_URI:-http://milvus:19530}
       MILVUS_DB: ${MILVUS_DB:-}
-      COSMOS_EMBED_NIM_URI: ${COSMOS_EMBED_URI:-${COSMOS_EMBED_NIM_URI:-http://cosmos-embed:8000}}
-      COSMOS_PYRAMID_VIDEO_ALLOWED_ORIGINS: ${COSMOS_PYRAMID_VIDEO_ALLOWED_ORIGINS:-}
-      CRADIO_V4_NIM_URI: ${CRADIO_V4_NIM_URI:-http://cradio-v4-nim:8000}
-      CRADIO_V4_MAX_PIXELS: ${CRADIO_V4_MAX_PIXELS:-262144}
+      COSMOS_EMBED_URI: ${COSMOS_EMBED_URI:-http://cosmos-embed:8000}
       NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
-      ALLOWED_PIPELINES: ${ALLOWED_PIPELINES:-cosmos_video_search_milvus,cosmos_pyramidal_video_search_milvus,cosmos_multicam_video_search_milvus,cradio_pyramid_v4_image_search_milvus,cradio_simple_v4_image_search_milvus}
+      ALLOWED_PIPELINES: ${ALLOWED_PIPELINES:-cosmos_video_search_milvus}
       VISUAL_SEARCH_LOG_LEVEL: ${VISUAL_SEARCH_LOG_LEVEL:-DEBUG}
-      CAPTION_PG_URL: ${CAPTION_PG_URL:-postgresql://${METADATA_POSTGRES_USER:-cvds}:${METADATA_POSTGRES_PASSWORD:-cvds}@metadata-db:5432/${METADATA_POSTGRES_DB:-cvds}}
-      CAPTION_VLM_URI: ${COSMOS_REASON_URL:-http://cosmos-reason:8000}
-      CAPTION_VLM_MODEL_NAME: ${COSMOS_REASON_MODEL:-nvidia/cosmos3-nano-reasoner}
-      VLM_INFERENCE_KEY: ${COSMOS_REASON_API_KEY:-not-used}
-      CAPTION_PROMPT: ${CAPTION_PROMPT:-Describe this scene in detail. Include information about the environment, objects, people, actions, and any notable events.}
-      QUERY_REWRITE_LLM_URL: ${COSMOS_REASON_URL:-http://cosmos-reason:8000}
-      QUERY_REWRITE_LLM_KEY: ${COSMOS_REASON_API_KEY:-not-used}
-      QUERY_REWRITE_LLM_MODEL: ${COSMOS_REASON_MODEL:-nvidia/cosmos3-nano-reasoner}
-      NVIDIA_INFERENCE_API_URL: ${COSMOS_REASON_URL:-http://cosmos-reason:8000}/v1
-      NVIDIA_INFERENCE_API_KEY: ${COSMOS_REASON_API_KEY:-not-used}
-      CAMERA_ADVISOR_MODEL: ${CAMERA_ADVISOR_MODEL:-${COSMOS_REASON_MODEL:-nvidia/cosmos3-nano-reasoner}}
-      CAMERA_ADVISOR_BASE_URL: ${CAMERA_ADVISOR_BASE_URL:-}
-      CAMERA_ADVISOR_API_KEY: ${CAMERA_ADVISOR_API_KEY:-}
-      CAMERA_ADVISOR_ENABLE_THINKING: ${CAMERA_ADVISOR_ENABLE_THINKING:-}
-      CAPTION_EMBED_NIM_URL: ${CAPTION_EMBED_NIM_URL:-http://caption-embedding-nim:8000}
-      CAPTION_EMBED_PROVIDER: ${CAPTION_EMBED_PROVIDER:-nemotron3}
-      CAPTION_EMBED_MODEL: ${CAPTION_EMBED_MODEL:-nvidia/Nemotron-3-Embed-8B-BF16}
-      CAPTION_EMBED_NIM_API_KEY: ${CAPTION_EMBED_NIM_API_KEY:-}
-      CAPTION_EMBED_DIM: ${CAPTION_EMBED_DIM:-4096}
-      CAPTION_EMBED_ENDPOINT_PATH: ${CAPTION_EMBED_ENDPOINT_PATH:-/v2/embed}
-      CAPTION_EMBED_HEALTH_PATH: ${CAPTION_EMBED_HEALTH_PATH:-/health}
-      CAPTION_EMBED_REQUEST_FORMAT: ${CAPTION_EMBED_REQUEST_FORMAT:-cohere_v2}
-      CAPTION_EMBED_BATCH: ${CAPTION_EMBED_BATCH:-64}
-      CAPTION_EMBED_EMBEDDING_TYPE: ${CAPTION_EMBED_EMBEDDING_TYPE:-float}
-      CAPTION_EMBED_MODALITY: ${CAPTION_EMBED_MODALITY:-}
-      CAPTION_EMBED_QUERY_INPUT_TYPE: ${CAPTION_EMBED_QUERY_INPUT_TYPE:-query}
-      CAPTION_EMBED_PASSAGE_INPUT_TYPE: ${CAPTION_EMBED_PASSAGE_INPUT_TYPE:-document}
-      CAPTION_EMBED_QUERY_PREFIX: ${CAPTION_EMBED_QUERY_PREFIX:-}
-      CAPTION_EMBED_PASSAGE_PREFIX: ${CAPTION_EMBED_PASSAGE_PREFIX:-}
-      CAPTION_EMBED_TRUNCATE: ${CAPTION_EMBED_TRUNCATE:-END}
       # LocalStack S3 configuration for bulk indexing
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-test}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-test}
-      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
       AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
       AWS_ENDPOINT_URL: ${AWS_ENDPOINT_URL:-http://localstack:4566}
-      # Must match milvus_localstack.yaml, independent of caller source credentials.
-      CDS_MILVUS_IMPORT_BUCKET: ${CDS_MILVUS_IMPORT_BUCKET:-cosmos-test-bucket}
-      CDS_MILVUS_IMPORT_ENDPOINT: ${CDS_MILVUS_IMPORT_ENDPOINT:-http://localstack:4566}
-      CDS_MILVUS_IMPORT_ACCESS_KEY: ${MINIO_ACCESS_KEY_ID:-test}
-      CDS_MILVUS_IMPORT_SECRET_KEY: ${MINIO_SECRET_ACCESS_KEY:-test}
-      CDS_MILVUS_IMPORT_MAX_BYTES: ${CDS_MILVUS_IMPORT_MAX_BYTES:-8589934592}
       # Outbound text/Parquet import policy, configured by the operator only.
       CDS_FETCH_ALLOWED_ORIGINS: ${CDS_FETCH_ALLOWED_ORIGINS:-}
       CDS_FETCH_PRIVATE_ORIGINS: ${CDS_FETCH_PRIVATE_ORIGINS:-http://localstack:4566}
@@ -534,78 +282,6 @@ services:
       CDS_FETCH_MAX_TEXT_BYTES: ${CDS_FETCH_MAX_TEXT_BYTES:-16777216}
       # Map localhost:4566 to localstack:4566 for Docker networking
       LOCALSTACK_HOSTNAME: localstack
-      ANNOTATIONS_DB_URL: postgresql://${METADATA_POSTGRES_USER:-cvds}:${METADATA_POSTGRES_PASSWORD:-cvds}@metadata-db:5432/${METADATA_POSTGRES_DB:-cvds}
-      REFINEMENT_DB_URL: ${REFINEMENT_DB_URL:-postgresql://${METADATA_POSTGRES_USER:-cvds}:${METADATA_POSTGRES_PASSWORD:-cvds}@metadata-db:5432/${METADATA_POSTGRES_DB:-cvds}}
-      REFINEMENT_RUNNER_MODE: ${REFINEMENT_RUNNER_MODE:-disabled}
-      ADAPTIVE_T2V_BASE_URL: ${ADAPTIVE_T2V_BASE_URL:-}
-      ADAPTIVE_T2V_API_KEY: ${ADAPTIVE_T2V_API_KEY:-}
-      ADAPTIVE_T2V_TIMEOUT_SECONDS: ${ADAPTIVE_T2V_TIMEOUT_SECONDS:-1200}
-      ADAPTIVE_JUDGE_MODEL: ${ADAPTIVE_JUDGE_MODEL:-}
-      ADAPTIVE_JUDGE_BASE_URL: ${ADAPTIVE_JUDGE_BASE_URL:-}
-      ADAPTIVE_JUDGE_API_KEY: ${ADAPTIVE_JUDGE_API_KEY:-}
-      ADAPTIVE_JUDGE_TIMEOUT_SECONDS: ${ADAPTIVE_JUDGE_TIMEOUT_SECONDS:-3720}
-      ADAPTIVE_JUDGE_MAX_RETRIES: ${ADAPTIVE_JUDGE_MAX_RETRIES:-0}
-      ADAPTIVE_ALLOW_REPORT_PROFILE: ${ADAPTIVE_ALLOW_REPORT_PROFILE:-false}
-      ADAPTIVE_ALLOW_PROTOCOL_OVERRIDE: ${ADAPTIVE_ALLOW_PROTOCOL_OVERRIDE:-false}
-      ADAPTIVE_FRESH_CONNECTIONS: ${ADAPTIVE_FRESH_CONNECTIONS:-true}
-      ADAPTIVE_GENERATION_PROMPT_PREFIX: "${ADAPTIVE_GENERATION_PROMPT_PREFIX-Front-facing vehicle dashcam video. }"
-      ADAPTIVE_PLANNER_PROVIDER: ${ADAPTIVE_PLANNER_PROVIDER:-auto}
-      ADAPTIVE_VISUAL_PROVIDER: ${ADAPTIVE_VISUAL_PROVIDER:-auto}
-      ADAPTIVE_RERANKER_PROVIDER: ${ADAPTIVE_RERANKER_PROVIDER:-auto}
-      ADAPTIVE_JUDGE_PROVIDER: ${ADAPTIVE_JUDGE_PROVIDER:-auto}
-      ADAPTIVE_T2V_WIDTH: ${ADAPTIVE_T2V_WIDTH:-720}
-      ADAPTIVE_T2V_HEIGHT: ${ADAPTIVE_T2V_HEIGHT:-480}
-      REFINEMENT_VLM_CONCURRENCY: ${REFINEMENT_VLM_CONCURRENCY:-6}
-      REFINEMENT_JUDGE_CONCURRENCY: ${REFINEMENT_JUDGE_CONCURRENCY:-4}
-      ADAPTIVE_REASONING_EFFORT: ${ADAPTIVE_REASONING_EFFORT:-${ADAPTIVE_ASTRA_REASONING_EFFORT:-high}}
-      ADAPTIVE_ASTRA_MAX_COMPLETION_TOKENS: ${ADAPTIVE_ASTRA_MAX_COMPLETION_TOKENS:-32768}
-      # Adaptive execution reuses the existing refinement deployment settings.
-      REFINEMENT_MEDIA_S3_ALLOWLIST: ${REFINEMENT_MEDIA_S3_ALLOWLIST:-s3://cosmos-test-bucket/}
-      REFINEMENT_API_KEY: ${REFINEMENT_API_KEY:-${REFINEMENT_NIM_API_KEY:-}}
-      REFINEMENT_PLANNER_API_KEY: ${REFINEMENT_PLANNER_API_KEY:-}
-      REFINEMENT_JUDGE_API_KEY: ${REFINEMENT_JUDGE_API_KEY:-}
-      REFINEMENT_VLM_API_KEY: ${REFINEMENT_VLM_API_KEY:-}
-      REFINEMENT_LLM_API_KEY: ${REFINEMENT_LLM_API_KEY:-}
-      REFINEMENT_PLANNER_BASE_URL: ${REFINEMENT_PLANNER_BASE_URL:-}
-      REFINEMENT_JUDGE_BASE_URL: ${REFINEMENT_JUDGE_BASE_URL:-${REFINEMENT_LLM_BASE_URL:-}}
-      REFINEMENT_LLM_BASE_URL: ${REFINEMENT_LLM_BASE_URL:-}
-      REFINEMENT_VLM_BASE_URL: ${REFINEMENT_VLM_BASE_URL:-${COSMOS_REASON_URL:-http://cosmos-reason:8000}/v1}
-      REFINEMENT_REQUEST_TIMEOUT_SECONDS: ${REFINEMENT_REQUEST_TIMEOUT_SECONDS:-120}
-      REFINEMENT_MAX_TOKENS: ${REFINEMENT_MAX_TOKENS:-4096}
-      REFINEMENT_TEMPERATURE: ${REFINEMENT_TEMPERATURE:-0}
-      REFINEMENT_VIDEO_FPS: ${REFINEMENT_VIDEO_FPS:-2}
-      REFINEMENT_FRESH_CONNECTIONS: ${REFINEMENT_FRESH_CONNECTIONS:-true}
-      REFINEMENT_REQUEST_MAX_RETRIES: ${REFINEMENT_REQUEST_MAX_RETRIES:-2}
-      REFINEMENT_REQUEST_BACKOFF_SECONDS: ${REFINEMENT_REQUEST_BACKOFF_SECONDS:-1}
-      REFINEMENT_MEDIA_TRANSPORT: ${REFINEMENT_MEDIA_TRANSPORT:-url}
-      REFINEMENT_MEDIA_MAX_BYTES: ${REFINEMENT_MEDIA_MAX_BYTES:-33554432}
-      REFINEMENT_MEDIA_CREDENTIALS_ALLOWLIST: ${REFINEMENT_MEDIA_CREDENTIALS_ALLOWLIST:-local-env}
-      REFINEMENT_PLANNER_MODEL: ${REFINEMENT_PLANNER_MODEL:-${REFINEMENT_LLM_MODEL:-qwen/qwen3.5-35b-a3b}}
-      REFINEMENT_PLANNER_REVISION: ${REFINEMENT_PLANNER_REVISION:-${REFINEMENT_LLM_REVISION:-59d61f3ce65a6d9863b86d2e96597125219dc754}}
-      REFINEMENT_JUDGE_MODEL: ${REFINEMENT_JUDGE_MODEL:-${REFINEMENT_LLM_MODEL:-qwen/qwen3.5-35b-a3b}}
-      REFINEMENT_JUDGE_REVISION: ${REFINEMENT_JUDGE_REVISION:-${REFINEMENT_LLM_REVISION:-59d61f3ce65a6d9863b86d2e96597125219dc754}}
-      REFINEMENT_LLM_MODEL: ${REFINEMENT_LLM_MODEL:-}
-      REFINEMENT_LLM_REVISION: ${REFINEMENT_LLM_REVISION:-}
-      REFINEMENT_VLM_MODEL: ${REFINEMENT_VLM_MODEL:-${COSMOS_REASON_MODEL:-nvidia/cosmos3-nano-reasoner}}
-      REFINEMENT_VLM_REVISION: ${REFINEMENT_VLM_REVISION:-${COSMOS_REASON_REVISION:-e59a53c25979a090fa8706c9acc0c254a6e89b92}}
-      REFINEMENT_REGISTERED_PLANNER_MODELS: ${REFINEMENT_REGISTERED_PLANNER_MODELS:-}
-      REFINEMENT_REGISTERED_JUDGE_MODELS: ${REFINEMENT_REGISTERED_JUDGE_MODELS:-}
-      REFINEMENT_EVENT_JUDGE_MODEL: ${REFINEMENT_EVENT_JUDGE_MODEL:-}
-      REFINEMENT_EVENT_JUDGE_REVISION: ${REFINEMENT_EVENT_JUDGE_REVISION:-}
-      REFINEMENT_EVENT_JUDGE_BASE_URL: ${REFINEMENT_EVENT_JUDGE_BASE_URL:-}
-      REFINEMENT_EVENT_JUDGE_API_KEY: ${REFINEMENT_EVENT_JUDGE_API_KEY:-}
-      REFINEMENT_REGISTERED_EVENT_JUDGE_MODELS: ${REFINEMENT_REGISTERED_EVENT_JUDGE_MODELS:-}
-      REFINEMENT_REGISTERED_LLM_MODELS: ${REFINEMENT_REGISTERED_LLM_MODELS:-}
-      REFINEMENT_REGISTERED_VLM_MODELS: ${REFINEMENT_REGISTERED_VLM_MODELS:-}
-      REFINEMENT_MAX_CANDIDATES: ${REFINEMENT_MAX_CANDIDATES:-100}
-      REFINEMENT_CONTEXT_TTL_SECONDS: ${REFINEMENT_CONTEXT_TTL_SECONDS:-21600}
-      REFINEMENT_JOB_RETENTION_SECONDS: ${REFINEMENT_JOB_RETENTION_SECONDS:-86400}
-      REFINEMENT_QUEUE_TTL_SECONDS: ${REFINEMENT_QUEUE_TTL_SECONDS:-3600}
-      REFINEMENT_MAX_QUEUED_JOBS: ${REFINEMENT_MAX_QUEUED_JOBS:-1000}
-      REFINEMENT_MAX_QUEUED_JOBS_PER_COLLECTION: ${REFINEMENT_MAX_QUEUED_JOBS_PER_COLLECTION:-100}
-      REFINEMENT_DB_POOL_MIN_SIZE: ${REFINEMENT_DB_POOL_MIN_SIZE:-1}
-      REFINEMENT_DB_POOL_MAX_SIZE: ${REFINEMENT_DB_POOL_MAX_SIZE:-8}
-      REFINEMENT_DB_POOL_ACQUIRE_TIMEOUT_SECONDS: ${REFINEMENT_DB_POOL_ACQUIRE_TIMEOUT_SECONDS:-30}
     ports:
       - "8888:8888"
     volumes:
@@ -617,97 +293,11 @@ services:
         condition: service_healthy
       cosmos-embed:
         condition: service_healthy
-      cradio-v4-nim:
-        condition: service_healthy
-      caption-embedding-nim:
-        condition: service_healthy
-      cosmos-reason:
-        condition: service_healthy
-      metadata-db:
-        condition: service_healthy
-    networks:
-      - cvds
-
-  refinement-worker:
-    # Opt in with --profile refinement-dev for simulated output or
-    # --profile refinement-hosted for configured OpenAI-compatible endpoints.
-    profiles: ["refinement-dev", "refinement-hosted"]
-    image: ${CDS_IMAGE:?Set CDS_IMAGE to the CDS image you built}
-    container_name: refinement-worker
-    command: ["python", "-m", "src.visual_search.refinement_worker"]
-    environment:
-      REFINEMENT_DB_URL: ${REFINEMENT_DB_URL:-postgresql://${METADATA_POSTGRES_USER:-cvds}:${METADATA_POSTGRES_PASSWORD:-cvds}@metadata-db:5432/${METADATA_POSTGRES_DB:-cvds}}
-      REFINEMENT_RUNNER_MODE: ${REFINEMENT_RUNNER_MODE:-disabled}
-      REFINEMENT_API_KEY: ${REFINEMENT_API_KEY:-${REFINEMENT_NIM_API_KEY:-}}
-      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
-      REFINEMENT_PLANNER_API_KEY: ${REFINEMENT_PLANNER_API_KEY:-}
-      REFINEMENT_JUDGE_API_KEY: ${REFINEMENT_JUDGE_API_KEY:-}
-      REFINEMENT_VLM_API_KEY: ${REFINEMENT_VLM_API_KEY:-}
-      REFINEMENT_LLM_API_KEY: ${REFINEMENT_LLM_API_KEY:-}
-      REFINEMENT_PLANNER_BASE_URL: ${REFINEMENT_PLANNER_BASE_URL:-}
-      REFINEMENT_JUDGE_BASE_URL: ${REFINEMENT_JUDGE_BASE_URL:-${REFINEMENT_LLM_BASE_URL:-}}
-      REFINEMENT_LLM_BASE_URL: ${REFINEMENT_LLM_BASE_URL:-}
-      REFINEMENT_VLM_BASE_URL: ${REFINEMENT_VLM_BASE_URL:-${COSMOS_REASON_URL:-http://cosmos-reason:8000}/v1}
-      REFINEMENT_PLANNER_MODEL: ${REFINEMENT_PLANNER_MODEL:-${REFINEMENT_LLM_MODEL:-qwen/qwen3.5-35b-a3b}}
-      REFINEMENT_PLANNER_REVISION: ${REFINEMENT_PLANNER_REVISION:-${REFINEMENT_LLM_REVISION:-59d61f3ce65a6d9863b86d2e96597125219dc754}}
-      REFINEMENT_JUDGE_MODEL: ${REFINEMENT_JUDGE_MODEL:-${REFINEMENT_LLM_MODEL:-qwen/qwen3.5-35b-a3b}}
-      REFINEMENT_JUDGE_REVISION: ${REFINEMENT_JUDGE_REVISION:-${REFINEMENT_LLM_REVISION:-59d61f3ce65a6d9863b86d2e96597125219dc754}}
-      REFINEMENT_LLM_MODEL: ${REFINEMENT_LLM_MODEL:-}
-      REFINEMENT_LLM_REVISION: ${REFINEMENT_LLM_REVISION:-}
-      REFINEMENT_VLM_MODEL: ${REFINEMENT_VLM_MODEL:-${COSMOS_REASON_MODEL:-nvidia/cosmos3-nano-reasoner}}
-      REFINEMENT_VLM_REVISION: ${REFINEMENT_VLM_REVISION:-${COSMOS_REASON_REVISION:-e59a53c25979a090fa8706c9acc0c254a6e89b92}}
-      REFINEMENT_REGISTERED_PLANNER_MODELS: ${REFINEMENT_REGISTERED_PLANNER_MODELS:-}
-      REFINEMENT_REGISTERED_JUDGE_MODELS: ${REFINEMENT_REGISTERED_JUDGE_MODELS:-}
-      REFINEMENT_EVENT_JUDGE_MODEL: ${REFINEMENT_EVENT_JUDGE_MODEL:-}
-      REFINEMENT_EVENT_JUDGE_REVISION: ${REFINEMENT_EVENT_JUDGE_REVISION:-}
-      REFINEMENT_EVENT_JUDGE_BASE_URL: ${REFINEMENT_EVENT_JUDGE_BASE_URL:-}
-      REFINEMENT_EVENT_JUDGE_API_KEY: ${REFINEMENT_EVENT_JUDGE_API_KEY:-}
-      REFINEMENT_REGISTERED_EVENT_JUDGE_MODELS: ${REFINEMENT_REGISTERED_EVENT_JUDGE_MODELS:-}
-      REFINEMENT_REGISTERED_LLM_MODELS: ${REFINEMENT_REGISTERED_LLM_MODELS:-}
-      REFINEMENT_REGISTERED_VLM_MODELS: ${REFINEMENT_REGISTERED_VLM_MODELS:-}
-      REFINEMENT_REQUEST_TIMEOUT_SECONDS: ${REFINEMENT_REQUEST_TIMEOUT_SECONDS:-120}
-      REFINEMENT_MAX_TOKENS: ${REFINEMENT_MAX_TOKENS:-4096}
-      REFINEMENT_TEMPERATURE: ${REFINEMENT_TEMPERATURE:-0}
-      REFINEMENT_VIDEO_FPS: ${REFINEMENT_VIDEO_FPS:-2}
-      REFINEMENT_FRESH_CONNECTIONS: ${REFINEMENT_FRESH_CONNECTIONS:-true}
-      REFINEMENT_REQUEST_MAX_RETRIES: ${REFINEMENT_REQUEST_MAX_RETRIES:-2}
-      REFINEMENT_REQUEST_BACKOFF_SECONDS: ${REFINEMENT_REQUEST_BACKOFF_SECONDS:-1}
-      REFINEMENT_RESPONSE_VALIDATION_ATTEMPTS: ${REFINEMENT_RESPONSE_VALIDATION_ATTEMPTS:-3}
-      REFINEMENT_VLM_CONCURRENCY: ${REFINEMENT_VLM_CONCURRENCY:-6}
-      REFINEMENT_JUDGE_CONCURRENCY: ${REFINEMENT_JUDGE_CONCURRENCY:-4}
-      REFINEMENT_MAX_CANDIDATES: ${REFINEMENT_MAX_CANDIDATES:-100}
-      REFINEMENT_MEDIA_TRANSPORT: ${REFINEMENT_MEDIA_TRANSPORT:-url}
-      REFINEMENT_MEDIA_MAX_BYTES: ${REFINEMENT_MEDIA_MAX_BYTES:-33554432}
-      REFINEMENT_MEDIA_CREDENTIALS_ALLOWLIST: ${REFINEMENT_MEDIA_CREDENTIALS_ALLOWLIST:-local-env}
-      REFINEMENT_MEDIA_S3_ALLOWLIST: ${REFINEMENT_MEDIA_S3_ALLOWLIST:-s3://cosmos-test-bucket/}
-      REFINEMENT_WORKER_POLL_SECONDS: ${REFINEMENT_WORKER_POLL_SECONDS:-1}
-      REFINEMENT_WORKER_LEASE_SECONDS: ${REFINEMENT_WORKER_LEASE_SECONDS:-30}
-      REFINEMENT_WORKER_MAX_RUNTIME_SECONDS: ${REFINEMENT_WORKER_MAX_RUNTIME_SECONDS:-3600}
-      REFINEMENT_SIMULATION_STEP_SECONDS: ${REFINEMENT_SIMULATION_STEP_SECONDS:-0.25}
-      REFINEMENT_WORKER_PURGE_INTERVAL_SECONDS: ${REFINEMENT_WORKER_PURGE_INTERVAL_SECONDS:-300}
-      REFINEMENT_DB_POOL_MIN_SIZE: ${REFINEMENT_DB_POOL_MIN_SIZE:-1}
-      REFINEMENT_DB_POOL_MAX_SIZE: ${REFINEMENT_DB_POOL_MAX_SIZE:-8}
-      REFINEMENT_DB_POOL_ACQUIRE_TIMEOUT_SECONDS: ${REFINEMENT_DB_POOL_ACQUIRE_TIMEOUT_SECONDS:-30}
-      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-test}
-      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-test}
-      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
-      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
-      AWS_ENDPOINT_URL: ${AWS_ENDPOINT_URL:-http://localstack:4566}
-      VISUAL_SEARCH_LOG_LEVEL: ${VISUAL_SEARCH_LOG_LEVEL:-DEBUG}
-    volumes:
-      - ../../src/visual_search:/app/src/visual_search
-    depends_on:
-      metadata-db:
-        condition: service_healthy
-      cosmos-reason:
-        condition: service_healthy
-    healthcheck:
-      disable: true
     networks:
       - cvds
 
   localstack:
-    image: localstack/localstack:4.7@sha256:12253acd9676770e9bd31cbfcf17c5ca6fd7fb5c0c62f3c46dd701f20304260c
+    image: localstack/localstack:4.7
     container_name: localstack
     ports:
       - "4566:4566"
@@ -721,6 +311,7 @@ services:
       - AWS_ACCESS_KEY_ID=test
       - AWS_SECRET_ACCESS_KEY=test
       - AWS_ENDPOINT_URL=http://localstack:4566
+      - EXTRA_CORS_ALLOWED_HEADERS=content-type,x-amz-date,authorization,x-api-key,x-amz-security-token,x-amz-user-agent
       - BUCKET_NAME=cosmos-test-bucket
     healthcheck:
       test: ["CMD-SHELL", "awslocal s3 ls >/dev/null 2>&1 || aws --endpoint-url=http://localhost:4566 s3 ls >/dev/null 2>&1"]
@@ -736,13 +327,9 @@ services:
 # ================================================
 
 volumes:
-  ce1-oss-hf-cache:
   milvus_data:
   etcd_data:
-  c-radio-v4-runtime-cache:
-  cosmos-reason-cache:
-  nemotron-model-cache:
-  metadata_db_data:
+  ce1-oss-hf-cache:
 
 # ================================================
 # Networks

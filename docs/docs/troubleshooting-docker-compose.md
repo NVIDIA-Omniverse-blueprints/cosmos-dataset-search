@@ -2,10 +2,6 @@
 
 This guide covers common issues and solutions when deploying CDS with Docker Compose.
 
-Run commands from the repository root with the same environment, backend and
-profile selection used for deployment. The `compose.sh` launcher selects the
-configured Milvus or LanceDB override.
-
 ## General Troubleshooting Steps
 
 ### Checking Service Status
@@ -14,10 +10,10 @@ Check the status of all services:
 
 ```bash
 # View all running containers
-deploy/standalone/compose.sh ps
+docker compose -f deploy/standalone/docker-compose.build.yml ps
 
 # View specific service status
-deploy/standalone/compose.sh ps visual-search
+docker compose -f deploy/standalone/docker-compose.build.yml ps visual-search
 ```
 
 ### Viewing Logs
@@ -26,30 +22,28 @@ Monitor service logs for debugging:
 
 ```bash
 # View all service logs
-deploy/standalone/compose.sh logs -f
+make test-integration-logs
 
 # View specific service logs
-deploy/standalone/compose.sh logs visual-search
-deploy/standalone/compose.sh logs cosmos-embed
-deploy/standalone/compose.sh logs milvus
+docker compose -f deploy/standalone/docker-compose.build.yml logs visual-search
+docker compose -f deploy/standalone/docker-compose.build.yml logs cosmos-embed
+docker compose -f deploy/standalone/docker-compose.build.yml logs milvus
 
 # Follow logs in real-time
-deploy/standalone/compose.sh logs -f visual-search
+docker compose -f deploy/standalone/docker-compose.build.yml logs -f visual-search
 ```
 
 ### Restarting Services
 
-Restart services to resolve transient issues, or recreate them after changing configuration:
+Restart services to resolve transient issues:
 
 ```bash
-# Restart existing services without removing volumes
-deploy/standalone/compose.sh restart
-
-# Apply configuration changes while retaining persistent volumes
-deploy/standalone/compose.sh up -d
+# Restart all services
+make test-integration-down
+make test-integration-up
 
 # Restart specific service only
-deploy/standalone/compose.sh restart visual-search
+docker compose -f deploy/standalone/docker-compose.build.yml restart visual-search
 ```
 
 ## Common Issues
@@ -108,13 +102,13 @@ docker --version
 **Solution:**
 ```bash
 # Re-validate environment configuration
-deploy/standalone/compose.sh run --rm validate-env
+bash deploy/standalone/scripts/validate_env.sh
 
 # If validation fails, edit your .env file
 nano deploy/standalone/.env
 
 # Re-run validation
-deploy/standalone/compose.sh run --rm validate-env
+bash deploy/standalone/scripts/validate_env.sh
 ```
 
 #### Port Conflicts
@@ -123,16 +117,12 @@ deploy/standalone/compose.sh run --rm validate-env
 
 **Solution:**
 ```bash
-# Check for conflicts with the default service ports
-ss -tuln | grep -E ':(8888|9000|8001|8002|8003|5432|19530|9091|4566)[[:space:]]'
+# Check for port conflicts
+ss -tuln | grep -E ':(8888|9000|19530|4566|8080)'
 
-# Inspect the enabled services
-deploy/standalone/compose.sh ps
+# If ports are in use, stop conflicting services or change ports in .env file
+# Common conflicts: Other web servers on port 8080, other APIs on port 8888
 ```
-
-Adjust the host-side port mappings for the services you start, then update
-client URLs and reapply the configuration. See
-[port configuration](docker-compose-prerequisites.md).
 
 #### Insufficient Resources
 
@@ -146,12 +136,10 @@ df -h
 # Check available memory
 free -h
 
-# Inspect Docker disk use
-docker system df
+# Clean up Docker resources if needed
+docker system prune -af
+docker volume prune -f
 ```
-
-Provide capacity for the selected model services, database, caches and dataset.
-Remove only data or images you have identified as disposable.
 
 ### GPU Not Detected
 
@@ -162,11 +150,13 @@ Remove only data or images you have identified as disposable.
 # Verify NVIDIA driver is installed and working
 nvidia-smi
 
+# If nvidia-smi fails, reinstall NVIDIA drivers
+sudo apt-get update
+sudo apt-get install --reinstall nvidia-driver-525
+sudo reboot
 ```
 
-If this fails, repair the host driver installation. Use a driver compatible with
-the deployed model containers, then verify again with `nvidia-smi`. See
-[deployment prerequisites](docker-compose-prerequisites.md).
+After reboot, verify with `nvidia-smi`.
 
 #### NVIDIA Container Toolkit Not Installed
 
@@ -199,24 +189,21 @@ docker run --rm --gpus all nvidia/cuda:11.8.0-base-ubuntu22.04 nvidia-smi
 
 #### Services Cannot Communicate
 
-**Problem**: CDS cannot reach a configured database or model service.
+**Problem**: Services cannot communicate with each other (e.g., Visual Search cannot reach Milvus or CE1 OSS service).
 
 **Solution:**
 ```bash
-# Inspect the CE1 container's network membership
-docker inspect cosmos-embed --format '{{json .NetworkSettings.Networks}}'
+# Check Docker network
+docker network ls
+docker network inspect standalone_default
 
 # Verify all services are on the same network
-deploy/standalone/compose.sh ps
+docker compose -f deploy/standalone/docker-compose.build.yml ps
 
-# Reapply the selected deployment configuration
-deploy/standalone/compose.sh up -d
+# Restart services to recreate network
+make test-integration-down
+make test-integration-up
 ```
-
-Verify service hostnames and ports in `deploy/standalone/.env`.
-`COSMOS_EMBED_URI` selects the embedding endpoint; `COSMOS_EMBED_NIM_URI` is
-the compatibility fallback. The local Compose endpoint is
-`http://cosmos-embed:8000` inside the Docker network.
 
 ### Storage Issues
 
@@ -229,12 +216,16 @@ the compatibility fallback. The local Compose endpoint is
 # Check available disk space
 df -h
 
-# Inspect image and volume usage
-docker system df -v
-```
+# Clean up Docker resources
+docker system prune -af
+docker volume prune -f
 
-Expand storage or remove identified disposable data. Preserve model snapshots,
-database volumes and backups needed to recover the deployment.
+# Remove old/unused images
+docker image prune -af
+
+# If still low on space, remove test data and restart
+make test-integration-clean
+```
 
 #### Volume Mount Issues
 
@@ -251,42 +242,34 @@ mkdir -p $DATA_DIR
 # Ensure correct permissions
 chmod 755 $DATA_DIR
 
-# Reapply the configuration after correcting the mount
-deploy/standalone/compose.sh up -d
+# Restart services
+make test-integration-down
+make test-integration-up
 ```
 
 ### Model Loading Issues
 
-#### CE1 Model Snapshot Errors
+#### CE1 OSS Model File Errors
 
-**Problem**: CE1 reports missing, unreadable or invalid model files during startup.
-
-Configure `COSMOS_EMBED_MODEL_HOST_PATH` in `deploy/standalone/.env`, then use
-the downloader to prepare the pinned model. It verifies every required file
-and replaces an invalid snapshot only after the replacement passes verification.
-Allow temporary disk space for both copies during repair.
+**Problem**: The CE1 OSS service reports missing, incomplete, or unreadable model files during startup.
 
 **Solution:**
 ```bash
-# Prepare or repair the configured model snapshot
-make download-ce1-model
+# Check the configured local model directory
+ls -la "${COSMOS_EMBED_MODEL_HOST_PATH:-$HOME/.cache/cosmos-embed1}"
+chmod -R a+rX "${COSMOS_EMBED_MODEL_HOST_PATH:-$HOME/.cache/cosmos-embed1}"
 
-# Validate the configured model and data mounts
-deploy/standalone/compose.sh run --rm validate-env
+# Check available disk space (models are ~20GB)
+df -h ~/.cache
 
-# Recreate CE1 to pick up a replaced bind-mounted snapshot
-deploy/standalone/compose.sh up -d --force-recreate cosmos-embed
+# Inspect model validation and service logs
+docker compose -f deploy/standalone/docker-compose.build.yml logs validate-env
+docker compose -f deploy/standalone/docker-compose.build.yml logs -f cosmos-embed
 
-# Inspect startup and readiness
-deploy/standalone/compose.sh logs --tail=100 cosmos-embed
-curl --fail http://localhost:9000/v1/health/ready
+# After repairing or re-downloading the model snapshot, recreate the service
+make test-integration-down
+make test-integration-up
 ```
-
-An empty Hugging Face cache can still require a network request for BERT
-configuration metadata. Mounted weights and `COSMOS_EMBED_LOCAL_FILES_ONLY=true`
-do not guarantee offline startup. Keep the runtime cache writable and validate
-a prepopulated cache before deploying without outbound access. See
-[CE1 deployment](ce1-oss-deployment.md) for model, cache and image setup.
 
 #### Out of Memory When Loading Models
 
@@ -297,14 +280,17 @@ a prepopulated cache before deploying without outbound access. See
 # Check GPU memory usage
 nvidia-smi
 
-# Check host memory as well as GPU memory
-free -h
-```
+# Verify you have the minimum required GPU memory (16GB+, 24GB+ recommended)
+# If using a smaller GPU, this deployment may not work
 
-Review GPU placement, other GPU workloads and the selected model's resource
-requirements. Reduce supported request concurrency or provision additional
-capacity, then reapply the configuration with `deploy/standalone/compose.sh up -d`.
-A container host-memory limit does not increase GPU VRAM.
+# Ensure no other processes are using the GPU
+nvidia-smi
+# Kill other GPU processes if needed
+
+# Restart services
+make test-integration-down
+make test-integration-up
+```
 
 ### Database Issues
 
@@ -312,32 +298,35 @@ A container host-memory limit does not increase GPU VRAM.
 
 **Problem**: Services cannot connect to Milvus or Milvus fails to start.
 
-These checks apply when `VECTOR_DB_BACKEND=milvus`. A LanceDB deployment omits
-Milvus and etcd; see the [vector database guide](vector-database-deployment.md).
-
 **Solution:**
 ```bash
 # Check Milvus container status
-deploy/standalone/compose.sh ps milvus
+docker compose -f deploy/standalone/docker-compose.build.yml ps milvus
 
 # Check Milvus logs
-deploy/standalone/compose.sh logs milvus
+docker compose -f deploy/standalone/docker-compose.build.yml logs milvus
 
 # Verify etcd is running (Milvus dependency)
-deploy/standalone/compose.sh ps etcd
+docker compose -f deploy/standalone/docker-compose.build.yml ps milvus-etcd
 
-# Restart the existing database services without deleting their volumes
-deploy/standalone/compose.sh restart etcd milvus
+# Restart Milvus and dependencies
+make test-integration-down
+make test-integration-up
 ```
 
 #### Milvus Data Corruption
 
 **Problem**: Milvus reports data corruption or index errors.
 
-Inspect the Milvus logs and preserve the affected storage before recovery.
-Restore from a known backup or rebuild the affected collection from retained
-source data using the backend's recovery procedure. Deleting all deployment
-volumes also removes unrelated persistent state.
+**Solution:**
+```bash
+# Clean up and restart with fresh data
+make test-integration-clean
+make test-integration-up
+
+# Re-ingest your data
+make ingest-msrvtt-small
+```
 
 ## Debugging Techniques
 
@@ -347,13 +336,13 @@ View detailed logs for debugging:
 
 ```bash
 # View all service logs
-deploy/standalone/compose.sh logs -f
+make test-integration-logs
 
 # View specific service with timestamps
-deploy/standalone/compose.sh logs -f --timestamps visual-search
+docker compose -f deploy/standalone/docker-compose.build.yml logs -f --timestamps visual-search
 
 # View last 100 lines of logs
-deploy/standalone/compose.sh logs --tail=100 cosmos-embed
+docker compose -f deploy/standalone/docker-compose.build.yml logs --tail=100 cosmos-embed
 ```
 
 ### Inspecting Container State
@@ -361,14 +350,14 @@ deploy/standalone/compose.sh logs --tail=100 cosmos-embed
 Check container configuration and state:
 
 ```bash
-# Inspect container state
-docker inspect cosmos-embed --format '{{json .State}}'
+# Inspect container details
+docker inspect cosmos-embed
 
 # Check container resource usage
 docker stats
 
-# View configured service names
-deploy/standalone/compose.sh config --services
+# View container environment variables
+docker compose -f deploy/standalone/docker-compose.build.yml exec visual-search env
 ```
 
 ### Resource Monitoring
@@ -396,19 +385,19 @@ docker system df
 ```bash
 # Verify LocalStack hostname mapping
 grep localstack /etc/hosts
-# Expected: 127.0.0.1 localstack
+# Expected: 127.0.0.1   localstack
 
-# If missing, add it (safe to run multiple times - prevents duplicates)
-grep -qxF "127.0.0.1 localstack" /etc/hosts || echo "127.0.0.1 localstack" | sudo tee -a /etc/hosts
+# If missing, add it
+echo "127.0.0.1   localstack" | sudo tee -a /etc/hosts
 
-# Check the configured LocalStack bucket
-deploy/standalone/compose.sh exec localstack awslocal s3 ls
+# Check LocalStack is running and healthy
+curl http://localhost:4566/health
 
 # Verify S3 credentials in .env file
-deploy/standalone/compose.sh run --rm validate-env
+bash deploy/standalone/scripts/validate_env.sh
 
-# Check CDS service logs
-deploy/standalone/compose.sh logs visual-search
+# Check Visual Search service logs
+docker compose -f deploy/standalone/docker-compose.build.yml logs visual-search
 ```
 
 ### Search Returns No Results
@@ -421,54 +410,64 @@ deploy/standalone/compose.sh logs visual-search
 curl http://localhost:8888/v1/collections
 
 # Check collection details
-cds collections get <id> --profile local
+cds collections get --collection-id <id> --profile local
 
 # Verify embedding pipeline is working
 curl http://localhost:9000/v1/health/ready
 
-# Inspect search and storage errors
-deploy/standalone/compose.sh logs --tail=100 visual-search
+# Check Milvus status
+docker compose -f deploy/standalone/docker-compose.build.yml logs milvus
 ```
 
 ### Corrupted Index
 
-**Problem**: A vector index reports errors or prevents search.
+**Problem**: Milvus index appears corrupted or service won't start.
 
-Inspect API and database logs, preserve the data, and use the selected backend's
-recovery procedure. See [Milvus and LanceDB deployment](vector-database-deployment.md)
-for persistence and recovery considerations.
+**Solution:**
+```bash
+# Clean up and restart
+make test-integration-clean
+make test-integration-up
+
+```
 
 ## Recovery Procedures
 
 ### Important Note on Data Persistence
 
-Persistent data is stored in the configured volumes and external storage.
-Ordinary restarts and `up -d` preserve named volumes. The test cleanup commands
-`deploy/standalone/compose.sh down` and `deploy/standalone/compose.sh down --volumes` remove volumes;
-use them only when intentionally discarding test data.
-
-The bundled LocalStack service does not configure persistent object storage.
-Its stored objects may need to be reloaded when the container is recreated.
+**All data ingested into CDS is ephemeral.** Data is stored in Docker volumes that are removed when services are stopped. Any restart requires re-ingesting your data.
 
 ### Restart Services
 
 To restart the deployment:
 
 ```bash
-deploy/standalone/compose.sh restart
+# Stop services
+make test-integration-down
+
+# Restart services
+make test-integration-up
+
+# Re-ingest data
+make ingest-msrvtt-small
 ```
 
-### Apply New Images or Configuration
+### Clean Restart (Rebuild Images)
 
-Build or pull the selected images using the deployment guide, update their
-references in `.env`, and reapply the configuration:
+To stop services and also remove Docker images:
 
 ```bash
-deploy/standalone/compose.sh up -d
+# Stop services and remove images
+make test-integration-clean
+
+# Restart and rebuild
+make test-integration-up
+
+# Re-ingest data
+make ingest-msrvtt-small
 ```
 
-If an image was rebuilt with the same tag, add `--force-recreate` for the
-affected service. Preserve persistent volumes during this operation.
+Use `make test-integration-clean` when you want to force a rebuild of Docker images on the next startup.
 
 ## Getting Help
 
@@ -484,13 +483,13 @@ docker compose version
 nvidia-smi
 
 # Service status
-deploy/standalone/compose.sh ps
+docker compose -f deploy/standalone/docker-compose.build.yml ps
 
 # Service logs (last 200 lines)
-deploy/standalone/compose.sh logs --tail=200 > cds-logs.txt
+docker compose -f deploy/standalone/docker-compose.build.yml logs --tail=200 > cds-logs.txt
 
 # Environment validation
-deploy/standalone/compose.sh run --rm validate-env
+bash deploy/standalone/scripts/validate_env.sh
 ```
 
 ### Additional Resources
@@ -498,4 +497,4 @@ deploy/standalone/compose.sh run --rm validate-env
 - [Docker Compose Deployment Guide](docker-compose-deployment.md) - Complete deployment instructions
 - [Docker Compose Prerequisites](docker-compose-prerequisites.md) - System requirements
 - [CDS User Guide](user-guide.md) - Using CDS after deployment
-- [API Reference](api-reference.rst) - REST API documentation
+- [API Reference](api_reference.md) - REST API documentation

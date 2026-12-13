@@ -15,7 +15,6 @@
 
 # Copyright 2025, NVIDIA Corporation. All rights reserved.
 
-import json
 import re
 from typing import Any, Dict, Optional
 
@@ -23,18 +22,7 @@ from typing import Any, Dict, Optional
 import pyarrow as pa
 import pyarrow.parquet as pq
 from pymilvus import Collection, CollectionSchema, MilvusException, connections, utility
-from starlette.concurrency import run_in_threadpool
 
-from src.haystack.components.document_identity import (
-    reject_upload_identity,
-    validate_import_upload_identity,
-)
-from src.visual_search.common.milvus_import import ImportStagingError
-from src.visual_search.common.multicamera import (
-    MultiCameraConfig,
-    multicamera_document_id,
-    normalize_camera_metadata,
-)
 from src.visual_search.common.s3_import import open_s3_import
 
 # Local Application Imports
@@ -44,64 +32,6 @@ from src.visual_search.logger import logger
 # Define a custom exception for utility errors
 class MilvusServiceError(Exception):
     pass
-
-
-async def validate_multicamera_parquet(
-    file_path: str,
-    config: MultiCameraConfig,
-    storage_options: Optional[Dict[str, Any]] = None,
-    *,
-    open_file=None,
-) -> None:
-    """Check canonical camera identities in every row without loading embeddings.
-
-    Milvus bulk imports bypass the embedder. Accept both explicit metadata
-    columns and the JSON $meta representation used by the embedding uploader.
-    Source field mappings must be applied before publishing these immutable files.
-    """
-    open_file = open_file or open_s3_import
-    try:
-        with open_file(file_path, storage_options or {}) as stream:
-            parquet = pq.ParquetFile(stream)
-            fields = set(parquet.schema_arrow.names)
-            identity_fields = {"id", "clip_id", "camera_view"}
-            if "id" not in fields or not (
-                {"clip_id", "camera_view"} <= fields or "$meta" in fields
-            ):
-                raise ValueError(
-                    "Multicamera Parquet requires id, clip_id and camera_view columns, or id plus JSON $meta containing both metadata fields."
-                )
-            columns = sorted((identity_fields | {"$meta"}) & fields)
-            row_number = 0
-            for batch in parquet.iter_batches(columns=columns, batch_size=4096):
-                for row in batch.to_pylist():
-                    row_number += 1
-                    metadata = json.loads(row.get("$meta") or "{}")
-                    if not isinstance(metadata, dict):
-                        raise ValueError(
-                            f"Row {row_number}: $meta must be a JSON object."
-                        )
-                    metadata.update(
-                        {
-                            key: row[key]
-                            for key in ("clip_id", "camera_view")
-                            if key in row
-                        }
-                    )
-                    normalized = normalize_camera_metadata(
-                        metadata, config, canonical=True
-                    )
-                    expected_id = multicamera_document_id(
-                        normalized["clip_id"], normalized["camera_view"]
-                    )
-                    if row["id"] != expected_id:
-                        raise ValueError(
-                            f"Row {row_number}: id must be the canonical clip-and-camera identity {expected_id!r}."
-                        )
-    except FileNotFoundError:
-        raise
-    except (ValueError, TypeError, KeyError) as exc:
-        raise MilvusServiceError(f"Invalid multicamera Parquet: {exc}") from exc
 
 
 def create_safe_name(name: str) -> str:
@@ -196,33 +126,11 @@ async def validate_parquet_schema(
     collection_name: str,
     storage_options: Optional[Dict[str, Any]] = None,
     alias: str = "default",
-    *,
-    open_file=None,
-) -> None:
-    """Keep the complete synchronous validation and stream lifetime off the loop."""
-    await run_in_threadpool(
-        _validate_parquet_schema,
-        file_path,
-        collection_name,
-        storage_options,
-        alias,
-        open_file=open_file,
-    )
-
-
-def _validate_parquet_schema(
-    file_path: str,
-    collection_name: str,
-    storage_options: Optional[Dict[str, Any]] = None,
-    alias: str = "default",
-    *,
-    open_file=None,
 ) -> None:
     """
     Validates the schema of a Parquet file against a Milvus collection schema.
     Uses guarded S3 range reads with provided storage options.
     """
-    open_file = open_file or open_s3_import
     storage_options = storage_options or {}
     logger.debug(
         f"Validating schema for file '{file_path}' against collection '{collection_name}'"
@@ -240,16 +148,10 @@ def _validate_parquet_schema(
 
         # 2. Get Parquet File Schema through the guarded S3 transport.
         try:
-            with open_file(file_path, storage_options) as f:
+            with open_s3_import(file_path, storage_options) as f:
                 parquet_schema = pq.read_schema(f)
-                reject_upload_identity({name: None for name in parquet_schema.names})
-                if "$meta" in parquet_schema.names:
-                    f.seek(0)
-                    validate_import_upload_identity(pq.ParquetFile(f))
             parquet_fields = set(parquet_schema.names)
             logger.debug(f"Parquet file '{file_path}' fields: {parquet_fields}")
-        except ImportStagingError:
-            raise
         except FileNotFoundError:
             logger.error(f"File not found via fsspec: {file_path}")
             raise
@@ -294,7 +196,7 @@ def _validate_parquet_schema(
                 and vector_field_name in parquet_fields
             ):
                 # Read only the first row (1 record) for the embedding column
-                with open_file(file_path, storage_options) as f:
+                with open_s3_import(file_path, storage_options) as f:
                     pf = pq.ParquetFile(f)
                     first_batch = next(
                         pf.iter_batches(columns=[vector_field_name], batch_size=1)
@@ -317,7 +219,7 @@ def _validate_parquet_schema(
                     raise MilvusServiceError(
                         f"Embedding dimension mismatch: Parquet has {parquet_emb_dim}, Milvus expects {vector_field_dim}."
                     )
-        except (FileNotFoundError, ImportStagingError):
+        except FileNotFoundError:
             raise  # Propagate
         except Exception as exc:
             logger.error("Error validating embedding dimension: %s", exc, exc_info=True)
@@ -345,7 +247,7 @@ def _validate_parquet_schema(
             exc_info=True,
         )
         # Re-raise or wrap in custom error
-        if isinstance(e, (MilvusServiceError, FileNotFoundError, ImportStagingError)):
+        if isinstance(e, MilvusServiceError) or isinstance(e, FileNotFoundError):
             raise  # Propagate specific errors
         else:
             raise MilvusServiceError(

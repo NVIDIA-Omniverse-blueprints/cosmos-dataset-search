@@ -68,6 +68,9 @@ bin/
 ehthumbs.db
 Thumbs.db
 
+# Docker
+.dockerignore
+
 # Logs
 *.log
 logs/
@@ -91,10 +94,15 @@ src/triton/protobuf/triton_grpc
 logs/
 lightning_logs/
 
+.gitlab-ci-local/
 cvds_blueprint*.tgz
+test_artifacts/
 
 # Local CI environment variables (contains sensitive credentials)
+.gitlab-ci-local.env
+.gitlab-ci-local-variables.yml
 
+# Transient files to move dependencies for helm charts will be removed on MR
 cosmos-embed-src/
 test-results.xml
 wipdir/*
@@ -117,31 +125,3 @@ cvs-rendered.yaml
 *.crt
 *.key
 *.pem
-
-results/
-deploy/standalone/milvus_export_test
-deploy/standalone/milvus_export_benchmark
-*.parquet
-*.json
-!scripts/evals/refinement/av_actions_v1.json
-!src/cosmos_embed_oss/model_manifest.json
-
-
-wipdir/
-.cursor/
-.vscode/
-CLAUDE.md
-
-# Adaptive deployment credentials and local request state
-deploy/standalone/.env.adaptive
-deploy/standalone/.env.adaptive-models
-*.sqlite3
-*.sqlite3-journal
-!deploy/standalone/examples/adaptive-search.json
-
-# Shipped non-secret adaptive defaults and smoke example
-!deploy/standalone/adaptive-defaults.env
-!deploy/standalone/examples/adaptive-search-smoke.json
-
-
-my-env.sh

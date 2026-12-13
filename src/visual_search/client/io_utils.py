@@ -21,10 +21,8 @@ import csv
 import logging
 import mimetypes
 import os
-from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
-from time import monotonic
 from typing import Any, Dict, Generator, Iterable, List, Optional, Tuple
 
 import boto3
@@ -34,9 +32,10 @@ import requests
 import urllib3
 from botocore.client import BaseClient
 from botocore.config import Config
-from ray.util.queue import Empty, Queue
+from ray.util.queue import Queue
 from requests.adapters import HTTPAdapter
 from requests.packages.urllib3.util.retry import Retry
+import configparser
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -192,61 +191,6 @@ def encode_file_to_base64(file_bytes: bytes) -> str:
     return base64.b64encode(file_bytes).decode("utf-8")
 
 
-@contextmanager
-def ingestion_runtime() -> Generator[None, None, None]:
-    """Release the local Ray runtime on success and every ingestion failure."""
-    ray.init()
-    try:
-        yield
-    finally:
-        ray.shutdown()
-
-
-def ingestion_results(
-    fetcher_task: ray.ObjectRef,
-    processor_tasks: List[ray.ObjectRef],
-    result_queue: Queue,
-    timeout: float,
-) -> Generator[Tuple[Any, List[str]], None, None]:
-    """Drain results while observing discovery and worker failures promptly.
-
-    Workers emit a sentinel only after their results. Await all task references
-    before accepting completion: a failed actor may never emit a sentinel.
-    """
-    tasks = [fetcher_task, *processor_tasks]
-    pending = tasks.copy()
-    workers_done = 0
-    deadline = monotonic() + timeout
-    while workers_done < len(processor_tasks):
-        if pending:
-            ready, pending = ray.wait(pending, num_returns=len(pending), timeout=0)
-            ray.get(ready)
-        remaining = deadline - monotonic()
-        if remaining <= 0:
-            raise TimeoutError(f"Ingestion made no progress for {timeout} seconds")
-        try:
-            result = result_queue.get(block=True, timeout=min(0.1, remaining))
-        except Empty:
-            continue
-        deadline = monotonic() + timeout
-        if result is None:
-            workers_done += 1
-        else:
-            yield result
-    ray.get(tasks)
-
-
-def check_ingestion_status(status_codes: Dict[int, int]) -> None:
-    """An accepted request (202) is successful submission, not completed indexing."""
-    failures = {
-        code: count for code, count in status_codes.items() if not 200 <= code < 300
-    }
-    if failures:
-        raise RuntimeError(
-            f"Ingestion failed for one or more files: HTTP status counts {failures}"
-        )
-
-
 @ray.remote
 class DataFetcher:
     def __init__(
@@ -274,19 +218,10 @@ class DataFetcher:
             profile=self.s3_profile,
             limit=self.limit,
         )
-        count = 0
-        try:
-            for batch in batch_iterable(files_to_process, self.batch_size):
-                self.queue.put(batch)
-                count += len(batch)
-            if count == 0:
-                raise FileNotFoundError(
-                    f"No files matching {self.extensions} found at {self.directory_path}. "
-                    "Check the S3 bucket, prefix and file extensions."
-                )
-        finally:
-            for _ in range(self.nb_consumer):
-                self.queue.put(None)  # Let workers exit even when discovery fails.
+        for batch in batch_iterable(files_to_process, self.batch_size):
+            self.queue.put(batch)
+        for _ in range(self.nb_consumer):
+            self.queue.put(None)  # Sentinels to indicate completion
 
 
 @ray.remote
@@ -366,10 +301,8 @@ class FileBatchProcessor:
         response = self.session.post(
             self.url, json=batch, headers=self.headers, timeout=self.timeout
         )
-        if not 200 <= response.status_code < 300:
-            logger.error(
-                f"Got status code {response.status_code}, {response.text[:512]}"
-            )
+        if response.status_code != 200:
+            logger.error(f"Got status code {response.status_code}, {response.json()}")
         return response, files
 
 
@@ -421,18 +354,12 @@ class EmbeddingParquetProcessor:
     def process_batch(self, files: List[str]) -> Tuple[Any, List[str]]:
         """Process parquet batch using bulk insert endpoint."""
         # Get AWS credentials from client config
-        session = (
-            boto3.Session(profile_name=self.s3_profile)
-            if self.s3_profile
-            else boto3.Session()
-        )
+        session = boto3.Session(profile_name=self.s3_profile) if self.s3_profile else boto3.Session()
         credentials = session.get_credentials()
-
+        
         if not credentials:
-            raise ValueError(
-                "AWS credentials not found. Please configure AWS credentials or use --s3-profile."
-            )
-
+            raise ValueError("AWS credentials not found. Please configure AWS credentials or use --s3-profile.")
+        
         if not self.collection_id:
             raise ValueError("Collection ID is required for parquet ingestion.")
 
@@ -441,23 +368,19 @@ class EmbeddingParquetProcessor:
         if self.s3_profile:
             config = configparser.ConfigParser()
             config.read(os.path.expanduser("~/.aws/config"))
-            section_name = (
-                f"profile {self.s3_profile}"
-                if self.s3_profile != "default"
-                else "default"
-            )
+            section_name = f"profile {self.s3_profile}" if self.s3_profile != "default" else "default"
             endpoint_url = config.get(section_name, "endpoint_url", fallback=None)
         else:
             endpoint_url = os.environ.get("AWS_ENDPOINT_URL", None)
-
+        
         payload: Dict[str, Any] = {
             "collection_name": self.collection_id,
             "parquet_paths": files,
             "access_key": credentials.access_key,
             "secret_key": credentials.secret_key,
-            "endpoint_url": endpoint_url,  # Will be None for default AWS S3, or custom for LocalStack/MinIO
+            "endpoint_url": endpoint_url  # Will be None for default AWS S3, or custom for LocalStack/MinIO
         }
-
+        
         response = self.session.post(
             self.url,
             json=payload,
@@ -465,9 +388,9 @@ class EmbeddingParquetProcessor:
             timeout=self.timeout,
             verify=False,  # Accept self-signed TLS
         )
-        if not 200 <= response.status_code < 300:
+        if response.status_code not in [200, 202]:
             logger.error(
-                f"Got status code {response.status_code}, {response.text[:512]}"
+                f"Got status code {response.status_code}, {response.json()}"
             )
         return response, files
 
