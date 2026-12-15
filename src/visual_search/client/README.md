@@ -119,7 +119,7 @@ This will create a new collection. The collection_id will be printed to the cons
 ### Ingest data into a collection (S3-compatible storage)
 
 ```bash
-cds ingest files s3://bucket/prefix --collection-id $collection_uuid --extensions .mp4 --num-workers 1 --batch-size 10
+cds ingest files s3://bucket/prefix --collection-id $collection_uuid --extensions .mp4,.avi --num-workers 1 --batch-size 10
 ```
 
 #### S3 Configuration
@@ -284,7 +284,7 @@ cds ingest files s3://bucket/prefix \
 Notes:
 
 - Only `s3://` paths are supported for file ingestion (not presigned URLs).
-- Use `--extensions .mp4` for video files.
+- Use `--extensions .mp4` for video files. For multiple formats, use `--extensions .mp4,.avi,.mov`
 - For S3-compatible storage, see the S3 Configuration section above for required setup.
 
 Upload precomputed embeddings from parquet (file or directory of parquet files):
@@ -316,6 +316,18 @@ cds ingest embeddings --parquet-dataset s3://bucket/path/to.parquet \
 - **--s3-profile**: AWS profile name for S3 access. When using this option, you must configure both `~/.aws/credentials` (for access keys) and `~/.aws/config` (for endpoint_url and region). See S3 Configuration section above for details.
 - **--output-log**: CSV file to log per-request responses.
 - **--profile**: Use a named credentials profile.
+
+Both ingestion commands exit nonzero if the source has no matching files, S3
+listing or a worker fails, or any upload request returns a non-2xx status. Errors
+include the source path or failed HTTP status counts. `--output-log` retains the
+per-file HTTP responses already recorded before a failure. Partial ingestion is not
+rolled back, so check those responses before retrying.
+
+A successful command reports the submitted file counts. HTTP 202 means the
+server accepted asynchronous processing; it does not confirm that indexing has
+finished. An empty successful API response (for example, a document already
+indexed) still counts as a successful request. Both `--num-workers` and
+`--timeout` must be greater than zero.
 
 ### Search
 

@@ -1,0 +1,43 @@
+# H100 AMD64 profile: layer after adaptive-generator.compose.yml.
+# Requires Docker Compose 2.24.4+ for !override and eight free H100 80GB GPUs.
+# Uses the same Cosmos3-Super checkpoint and unchanged snapshot-resolution helper.
+# Eight H100 80GB GPUs, BF16, CFG2 + Ulysses4 + HSDP8; no quantization, denoising cache or CPU offload.
+services:
+  adaptive-generator:
+    platform: linux/amd64
+    image: vllm/vllm-omni@sha256:e65cb84e3ad0f818b6f005aaccc475ed33ade6d468d3415ebf61893374cf8414
+    command:
+      - nvidia/Cosmos3-Super
+      - --revision
+      - fe77b66696d645f663b8f27e942b3b43e4629e23
+      - --omni
+      - --dtype
+      - bfloat16
+      - --cfg-parallel-size
+      - "2"
+      - --ulysses-degree
+      - "4"
+      - --use-hsdp
+      - --hsdp-shard-size
+      - "8"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --init-timeout
+      - "3600"
+    deploy:
+      resources:
+        reservations:
+          devices: !override
+            - driver: nvidia
+              device_ids:
+                - "${GENERATOR_GPU_0:-0}"
+                - "${GENERATOR_GPU_1:-1}"
+                - "${GENERATOR_GPU_2:-2}"
+                - "${GENERATOR_GPU_3:-3}"
+                - "${GENERATOR_GPU_4:-4}"
+                - "${GENERATOR_GPU_5:-5}"
+                - "${GENERATOR_GPU_6:-6}"
+                - "${GENERATOR_GPU_7:-7}"
+              capabilities: [gpu]

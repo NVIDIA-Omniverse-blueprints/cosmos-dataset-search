@@ -19,14 +19,20 @@ import os
 import re
 import tempfile
 from collections import defaultdict
+from contextlib import ExitStack, contextmanager
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 from typing import Any, DefaultDict, Dict, List, Literal, Optional, Tuple, Union
+from uuid import uuid4
 
 import chevron
 import networkx as nx
 import yaml
 from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, validator
+from pymilvus.exceptions import MilvusException
+
 from haystack import Document as HaystackDocument
 from haystack import Pipeline as HaystackPipeline
 from haystack.components.writers import DocumentWriter
@@ -35,10 +41,28 @@ from haystack.core.serialization import default_from_dict, default_to_dict
 from haystack.document_stores.in_memory import InMemoryDocumentStore
 from haystack.document_stores.types import DuplicatePolicy
 from haystack.tracing import auto_enable_tracing
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, validator
-from pymilvus.exceptions import MilvusException
+from src.haystack.components.routers import QueryTypeRouter
+from src.haystack.components.vector_store import (
+    bind_pipeline_storage,
+    selected_backend,
+    storage_template_context,
+)
 
-from .models import Collection, Pipeline, QueryType
+from .cradio_profiles import discover_cradio_profiles, resolve_cradio_template
+from .cradio_v4 import RETIRED_V3_PIPELINES, validate_collection_provenance
+from .models import (
+    Collection,
+    EmbeddingQuery,
+    EpisodeQuery,
+    ImageQuery,
+    Pipeline,
+    QueryType,
+    SessionFrameQuery,
+    SessionSegmentQuery,
+    TextQuery,
+    VideoFramesQuery,
+    VideoQuery,
+)
 
 if os.getenv("TRACE_HAYSTACK", "true") == "true":
     auto_enable_tracing()
@@ -81,7 +105,12 @@ class QueryPipelineInputs(BaseModel):
     filters: List[str] = Field(default=[])
     labelled_embeddings: List[str] = Field(default=[])
     clf: List[str] = Field(default=[])
+    defer_grouping: List[str] = Field(default=[])
     regularization_strength: List[str] = Field(default=[])
+    collection_id: List[str] = Field(default=[])
+    caption_query: List[str] = Field(default=[])
+    caption_extra_queries: List[str] = Field(default=[])
+    caption_filter: List[str] = Field(default=[])
 
 
 class QueryPipelineConfig(BaseModel):
@@ -117,7 +146,11 @@ class QueryPipelineConfig(BaseModel):
 class IndexPipelineInputs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    collection_id: List[str] = Field(default_factory=list)
+    caption_store: List[str] = Field(default_factory=list)
     index_name: List[str]
+    temporal_pyramid: List[str] = Field(default_factory=list)
+    multicamera_config: List[str] = Field(default=[])
 
 
 class IndexPipelineConfig(BaseModel):
@@ -341,11 +374,183 @@ def _validate_socket_name(
     return socket_name
 
 
+def _caption_generator_url(generator):
+    explicit = getattr(generator, "_fts_store_explicit", None)
+    url = getattr(explicit, "db_url", "") or getattr(generator, "db_url", "")
+    if not isinstance(url, str) or not url.strip():
+        raise HTTPException(503, "Caption storage is unavailable.")
+    return url
+
+
+def caption_storage_urls(index_pipeline=None, inputs=None):
+    """Configured caption databases, without sharing cached worker connections."""
+    urls = set()
+    if os.getenv("CAPTION_PG_URL", ""):
+        urls.add(os.environ["CAPTION_PG_URL"])
+    if index_pipeline is not None and inputs is not None:
+        for connection in inputs.caption_store:
+            component_name, _ = parse_connect_string(connection)
+            generator = index_pipeline.get_component(component_name)
+            if not generator.vlm_url:
+                continue
+            urls.add(_caption_generator_url(generator))
+    if index_pipeline is None:
+        # Deletes and metadata jobs may run after a pipeline was disabled. Lock
+        # every configured caption database in the same deterministic order.
+        for pipeline in enabled_pipelines.values():
+            for connection in pipeline.index_pipeline_inputs.caption_store:
+                component_name, _ = parse_connect_string(connection)
+                generator = pipeline.index_pipeline.get_component(component_name)
+                explicit = getattr(generator, "_fts_store_explicit", None)
+                for url in (
+                    getattr(generator, "db_url", ""),
+                    getattr(explicit, "db_url", ""),
+                ):
+                    if isinstance(url, str) and url.strip():
+                        urls.add(url)
+    return sorted(urls)
+
+
+@contextmanager
+def caption_mutation_context(collection_id, index_pipeline=None, inputs=None):
+    """Serialize supported visual mutations with durable caption recovery.
+
+    PostgreSQL locks precede native store locks. A caption-enabled deployment
+    fails closed when its lifecycle database is unavailable. Deployments without
+    configured caption storage retain their independent visual-only operation.
+    """
+    from src.haystack.components.caption.caption_fts_store import CaptionFTSStore
+
+    with ExitStack() as lifecycle:
+        stores = {}
+        for url in caption_storage_urls(index_pipeline, inputs):
+            store = CaptionFTSStore(url)
+            lifecycle.callback(store.conn.close)
+            stores[url] = lifecycle.enter_context(
+                store.for_collection(collection_id).mutation()
+            )
+        yield stores
+
+
+class _CaptionPublicationStore:
+    """Persist caption intent before visual writes; acknowledge it atomically."""
+
+    def __init__(self, locked_store, documents):
+        self.locked_store = locked_store
+        self.documents = {str(doc.id): doc for doc in documents}
+        self.publication_id = str(uuid4())
+        self.caption_count = 0
+        self.pending = False
+
+    def __deepcopy__(self, memo):
+        # Haystack copies component inputs before execution. Keep one durable
+        # operation and the same collection lock throughout this request.
+        memo[id(self)] = self
+        return self
+
+    def insert_captions(self, clip_id, caption, model_name, data_source=""):
+        document = self.documents[str(clip_id)]
+        self._enqueue(document, caption, model_name, data_source)
+
+    def insert_document_caption(self, document):
+        # A pipeline may produce new IDs (for example video windows). Bind the
+        # intent to that actual document before its downstream visual writer.
+        document.meta.setdefault("indexed_at", datetime.utcnow().isoformat())
+        self._enqueue(
+            document,
+            document.meta["caption"],
+            document.meta.get("caption_model") or "uploaded",
+            document.meta.get("data_source") or "",
+        )
+
+    def _enqueue(self, document, caption, model_name, data_source):
+        entry = {
+            "entry_id": str(self.caption_count),
+            "clip_id": str(document.id),
+            "caption": str(caption),
+            "model_name": str(model_name),
+            "data_source": str(data_source or ""),
+            "indexed_at": document.meta["indexed_at"],
+        }
+        self.locked_store.enqueue_publication(self.publication_id, [entry])
+        self.caption_count += 1
+        self.pending = True
+
+    def publish(self):
+        if not self.pending:
+            return
+        try:
+            self.locked_store.publish_publication(self.publication_id)
+        except Exception as exc:
+            # Intent was committed before the visual writer. Keep the successfully
+            # saved documents, including generated IDs; background recovery will
+            # publish only the matching persisted document version. Do not expose
+            # database errors/connection strings or encourage re-embedding retries.
+            logging.getLogger(__name__).warning(
+                "Documents saved; durable caption publication remains pending (%s).",
+                type(exc).__name__,
+            )
+        else:
+            self.pending = False
+
+
+@contextmanager
+def caption_publication_context(
+    index_pipeline, inputs, documents, collection_id, existing=None
+):
+    """Persist intent and serialize visual publication with caption deletion."""
+    if existing is not None:
+        yield existing
+        return
+    supplied_captions = [
+        (
+            doc.id,
+            doc.meta["caption"],
+            doc.meta.get("caption_model") or "uploaded",
+            doc.meta.get("data_source", ""),
+        )
+        for doc in documents
+        if doc.meta.get("caption")
+    ]
+    with caption_mutation_context(collection_id, index_pipeline, inputs) as scopes:
+        if not scopes and any(
+            "caption" in doc.meta or "caption_model" in doc.meta for doc in documents
+        ):
+            raise HTTPException(503, "Caption storage is not configured.")
+        if scopes:
+            # HTTP conversion already assigns this protected field. Direct
+            # pipeline callers receive the same version fingerprint. No new
+            # dynamic/vector-schema field is introduced.
+            for document in documents:
+                document.meta.setdefault("indexed_at", datetime.utcnow().isoformat())
+        locked_stores = {}
+        for url, scope in scopes.items():
+            if scope.pending_delete() is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Caption deletion is pending; retry deletion before indexing.",
+                )
+            publisher = _CaptionPublicationStore(scope, documents)
+            for values in supplied_captions:
+                publisher.insert_captions(*values)
+            locked_stores[url] = publisher
+        yield locked_stores
+        # Only this normal exit proves that the whole caller-side publication
+        # succeeded. Failed writers leave durable intents for version-checked
+        # recovery rather than publishing text for unsaved documents.
+        for store in locked_stores.values():
+            store.publish()
+
+
 def run_index_pipeline(
     index_pipeline: HaystackPipeline,
     index_pipeline_inputs: IndexPipelineInputs,
     documents: List[HaystackDocument],
     index_name: str,
+    temporal_pyramid: Optional[List[int]] = None,
+    multicamera_config: Optional[Dict[str, Any]] = None,
+    collection_id: Optional[str] = None,
+    caption_stores: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, dict]:
     """Run the index pipeline. Returning the pipeline output
 
@@ -373,8 +578,94 @@ def run_index_pipeline(
     for connection in index_pipeline_inputs.index_name:
         component_name, socket_name = parse_connect_string(connection)
         pipeline_input[component_name][socket_name] = index_name
-    pipeline_output = index_pipeline.run(pipeline_input)
-    return pipeline_output
+    if temporal_pyramid is not None:
+        for connection in index_pipeline_inputs.temporal_pyramid:
+            component_name, socket_name = parse_connect_string(connection)
+            pipeline_input[component_name][socket_name] = temporal_pyramid
+    for connection in index_pipeline_inputs.multicamera_config:
+        component_name, socket_name = parse_connect_string(connection)
+        pipeline_input[component_name][socket_name] = multicamera_config
+    for connection in index_pipeline_inputs.collection_id:
+        component_name, socket_name = parse_connect_string(connection)
+        pipeline_input[component_name][socket_name] = collection_id
+    # Caption generation and downstream publication share the delete lock.
+    # Pass a deferred store explicitly: generator writes must wait for visual
+    # publication and use the already held lock rather than acquiring it again.
+    with caption_publication_context(
+        index_pipeline, index_pipeline_inputs, documents, collection_id, caption_stores
+    ) as locked_stores:
+        for connection in index_pipeline_inputs.caption_store:
+            component_name, socket_name = parse_connect_string(connection)
+            generator = index_pipeline.get_component(component_name)
+            if generator.vlm_url:
+                pipeline_input[component_name][socket_name] = locked_stores[
+                    _caption_generator_url(generator)
+                ]
+        return index_pipeline.run(pipeline_input)
+
+
+def validate_query_pipeline_query(
+    query_pipeline: HaystackPipeline,
+    query_pipeline_inputs: QueryPipelineInputs,
+    query: QueryType,
+    *,
+    target_node_names: Optional[List[str]] = None,
+) -> None:
+    """Reject queries whose routed branch cannot reach the consumed output.
+
+    A router can accept more query types than an individual pipeline supports.
+    Validate the entire batch before execution, so unsupported items cannot be
+    silently dropped or leave downstream outputs (such as the reranker) absent.
+    """
+    if target_node_names is None:
+        target_node_names = [
+            name
+            for name, sockets in query_pipeline.outputs().items()
+            if any(
+                socket["type"] == List[HaystackDocument] for socket in sockets.values()
+            )
+        ]
+    reachable_nodes = set(target_node_names)
+    for name in target_node_names:
+        reachable_nodes.update(nx.ancestors(query_pipeline.graph, name))
+    query_sockets = {
+        TextQuery: "texts",
+        VideoQuery: "videos",
+        VideoFramesQuery: "videos",
+        ImageQuery: "images",
+        EpisodeQuery: "episodes",
+        EmbeddingQuery: "embeddings",
+        SessionSegmentQuery: "clips",
+        SessionFrameQuery: "frames",
+    }
+    queries = query if isinstance(query, (list, tuple)) else [query]
+    for connection in query_pipeline_inputs.query:
+        component_name, _ = parse_connect_string(connection)
+        if not isinstance(
+            query_pipeline.get_component(component_name), QueryTypeRouter
+        ):
+            continue
+        connected_sockets = {
+            sockets.split("/", 1)[0]
+            for _, receiver, sockets in query_pipeline.graph.out_edges(
+                component_name, keys=True
+            )
+            if receiver in reachable_nodes
+        }
+        for item in queries:
+            socket = next(
+                (
+                    name
+                    for kind, name in query_sockets.items()
+                    if isinstance(item, kind)
+                ),
+                None,
+            )
+            if socket not in connected_sockets:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Query type {type(item).__name__} is not supported by this collection's pipeline.",
+                )
 
 
 def run_query_pipeline(
@@ -388,6 +679,11 @@ def run_query_pipeline(
     top_k: int,
     reconstruct: bool,
     clf: Optional[Dict[str, Any]],
+    caption_query: Optional[str] = None,
+    caption_extra_queries: Optional[List[str]] = None,
+    caption_filter: bool = True,
+    defer_grouping: bool = False,
+    collection_id: Optional[str] = None,
 ) -> List[HaystackDocument]:
     """Run the query pipeline. Returning retrieved documents.
 
@@ -408,11 +704,14 @@ def run_query_pipeline(
         Instructs the pipeline to attempt to retrieve the embedding.
     clf: Optional[Dict[str, Any]]
         Optional linear classifier object to filter retrieved results.
+    defer_grouping : bool
+        Retain retrieved windows until API-level classifier filtering completes.
     Returns
     -------
     List[HaystackDocument]
         List of haystack documents retrieved.
     """
+    validate_query_pipeline_query(query_pipeline, query_pipeline_inputs, query)
     pipeline_input: DefaultDict[str, Dict[str, Any]] = defaultdict(dict)
     for connection in query_pipeline_inputs.query:
         component_name, socket_name = parse_connect_string(connection)
@@ -436,6 +735,10 @@ def run_query_pipeline(
         component_name, socket_name = parse_connect_string(connection)
         pipeline_input[component_name][socket_name] = clf
 
+    for connection in query_pipeline_inputs.defer_grouping:
+        component_name, socket_name = parse_connect_string(connection)
+        pipeline_input[component_name][socket_name] = defer_grouping
+
     # we do not expect labelled embeddings and regularization strength to be provided in this mode
     # please use dedicated `run_linear_probe_pipeline` method
     for connection in query_pipeline_inputs.labelled_embeddings:
@@ -445,6 +748,25 @@ def run_query_pipeline(
     for connection in query_pipeline_inputs.regularization_strength:
         component_name, socket_name = parse_connect_string(connection)
         pipeline_input[component_name][socket_name] = []
+
+    for connection in query_pipeline_inputs.collection_id:
+        component_name, socket_name = parse_connect_string(connection)
+        pipeline_input[component_name][socket_name] = collection_id
+
+    if caption_query:
+        for connection in query_pipeline_inputs.caption_query:
+            component_name, socket_name = parse_connect_string(connection)
+            pipeline_input[component_name][socket_name] = caption_query
+
+    if caption_extra_queries:
+        for connection in query_pipeline_inputs.caption_extra_queries:
+            component_name, socket_name = parse_connect_string(connection)
+            pipeline_input[component_name][socket_name] = caption_extra_queries
+
+    if caption_query:
+        for connection in query_pipeline_inputs.caption_filter:
+            component_name, socket_name = parse_connect_string(connection)
+            pipeline_input[component_name][socket_name] = caption_filter
 
     pipeline_output = query_pipeline.run(pipeline_input)
 
@@ -488,6 +810,12 @@ def run_linear_probe_pipeline(
         List of learnt queries.
     """
 
+    validate_query_pipeline_query(
+        query_pipeline,
+        query_pipeline_inputs,
+        query,
+        target_node_names=subgraph_output_names,
+    )
     linear_probe_pipeline = extract_subgraph(
         query_pipeline,
         target_node_names=subgraph_output_names,
@@ -561,6 +889,8 @@ def get_all_pipelines() -> Dict[str, Pipeline]:
 
 
 def get_pipeline_by_collection(collection: Collection) -> EnabledPipeline:
+    if isinstance(collection, Collection):
+        validate_collection_provenance(collection)
     try:
         return enabled_pipelines[collection.pipeline]
     except KeyError:
@@ -702,15 +1032,28 @@ def extract_mustache_variables(template: str, num_braces: int = 3) -> List[str]:
 
 
 async def load_pipelines() -> None:
+    # Validate the selector before attempting any connection or loading a template.
+    selected_backend()
     pipelines_dir = os.getenv("PIPELINES_DIR", "src/visual_search/pipelines")
 
     # todo: fail if we cannot load a pipeline for any reason and get rescheduled
-    async def load_pipeline(name: str, file_path: str) -> None:
+    async def load_pipeline(name: str) -> None:
+        file_path, model_profile = resolve_cradio_template(name, pipelines_dir)
         start_time = asyncio.get_event_loop().time()
         while True:
             try:
                 # the context for the mustache template are our environmental variables
-                context = dict(os.environ)
+                context = storage_template_context(dict(os.environ))
+                if not context.get("CAPTION_VLM_URI") and context.get(
+                    "CAPTION_VLM_NIM_URI"
+                ):
+                    context["CAPTION_VLM_URI"] = context["CAPTION_VLM_NIM_URI"]
+                # Keep deployments using the former NIM variable compatible.
+                # An explicit generic endpoint takes precedence for OSS CE1.
+                if not context.get("COSMOS_EMBED_URI") and context.get(
+                    "COSMOS_EMBED_NIM_URI"
+                ):
+                    context["COSMOS_EMBED_URI"] = context["COSMOS_EMBED_NIM_URI"]
 
                 # Check if any required environmental variables are missing
                 missing = []
@@ -718,6 +1061,10 @@ async def load_pipelines() -> None:
 
                 with open(Path(file_path), "r") as f:
                     pipeline_file_str = f.read()
+                    if model_profile:
+                        pipeline_file_str = model_profile.prepare_template(
+                            pipeline_file_str
+                        )
                     if not is_mustache_template_balanced(pipeline_file_str):
                         error_msg = (
                             "Found unbalanced mustache braces in template file for pipeline "
@@ -747,14 +1094,23 @@ async def load_pipelines() -> None:
                         missing.append(required_var)
                         enabled = False
 
-                with open(Path(file_path), "r") as f:
-                    rendered_mustache = chevron.render(
-                        f,
-                        context,
-                        keep=True,
-                    )  # type: ignore
-
-                    pipeline_dict = yaml.safe_load(rendered_mustache)
+                rendered_mustache = chevron.render(
+                    pipeline_file_str,
+                    context,
+                    keep=True,
+                )
+                pipeline_dict = yaml.safe_load(rendered_mustache)
+                if model_profile:
+                    try:
+                        pipeline_dict = model_profile.bind(pipeline_dict, context)
+                    except (ValueError, KeyError, TypeError):
+                        if enabled:
+                            raise
+                        # A custom legacy graph need not support unconfigured
+                        # aliases. Keep its rendered config for the disabled
+                        # entry; no components are constructed or used. Compatible
+                        # graphs still show the profile's dimensions above.
+                pipeline_dict = bind_pipeline_storage(pipeline_dict)
 
                 if not enabled:
                     disabled_pipelines[name] = DisabledPipeline(
@@ -797,13 +1153,19 @@ async def load_pipelines() -> None:
 
     allowed_pipelines = os.getenv("ALLOWED_PIPELINES", None)
     if allowed_pipelines:
-        pipelines = set(allowed_pipelines.split(","))
+        pipelines = {name.strip() for name in allowed_pipelines.split(",") if name.strip()}
+        retired = pipelines & RETIRED_V3_PIPELINES
+        if retired:
+            raise ValueError(
+                f"Remove retired C-RADIO v3 IDs from ALLOWED_PIPELINES: {', '.join(sorted(retired))}. "
+                "Use the v4 pipeline IDs and re-ingest existing images in new collections."
+            )
     else:
-        pipelines = set(
+        pipelines = discover_cradio_profiles(
             p.name.split(".")[0] for p in Path(pipelines_dir).glob("*.mustache")
         )
     for name in pipelines:
         logging.info(f" pipeline: {name}")
 
         # Load the pipelines, download the relevant models, etc
-        await load_pipeline(name, f"{pipelines_dir}/{name}.mustache")
+        await load_pipeline(name)

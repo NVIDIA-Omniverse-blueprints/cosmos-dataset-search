@@ -1,0 +1,199 @@
+{
+  "schema_version": 1,
+  "model_revision": "0057b339059c0b9e1b4ba996f975410ebbfdfcc8",
+  "text_model_revision": "a713301b217d38485fb2204c808367d10bc3cc40",
+  "source": {
+    "path": "provenance/radio-source.tar.gz",
+    "url": "https://codeload.github.com/NVlabs/RADIO/tar.gz/4ffaf15d0ff48197c194e306772bdb5fb92db230",
+    "sha256": "79908aa451c1b3e4a6a098152517dc9267c509e8f99f351ede6d5e55e9b7792b",
+    "size": 24886905,
+    "revision": "4ffaf15d0ff48197c194e306772bdb5fb92db230",
+    "archive_prefix": "RADIO-4ffaf15d0ff48197c194e306772bdb5fb92db230"
+  },
+  "hf_snapshots": [
+    {
+      "repo": "google/siglip2-giant-opt-patch16-384",
+      "revision": "a713301b217d38485fb2204c808367d10bc3cc40"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "models/c-radio_v4-h_half.pth.tar",
+      "url": "https://huggingface.co/nvidia/C-RADIOv4-H/resolve/0057b339059c0b9e1b4ba996f975410ebbfdfcc8/c-radio_v4-h_half.pth.tar",
+      "sha256": "bace44df72e750bc8555ea6979cc19d1a87e12ade89582edfe090513d5d6aab9",
+      "size": 1681320675
+    },
+    {
+      "path": "models/c-radio_v4-h_half_av-eigenvectors.npy",
+      "url": "https://huggingface.co/nvidia/C-RADIOv4-H-AV/resolve/2d825817ef75b12d7f20e44fa21b555cca94d63c/c-radio_v4-h_half_av-eigenvectors.npy",
+      "sha256": "fd7ae40a89b9bb58036532ef1d35de760b4d1845517606d86067da1de7091237",
+      "size": 9437312
+    },
+    {
+      "path": "models/c-radio_v4-h_half_av.pth.tar",
+      "url": "https://huggingface.co/nvidia/C-RADIOv4-H-AV/resolve/2d825817ef75b12d7f20e44fa21b555cca94d63c/c-radio_v4-h_half_av.pth.tar",
+      "sha256": "ee70bcfe2948a25ea1a9736a6551b52397ddb936b1e3668d01c83f3b5b899cd8",
+      "size": 1681325879
+    },
+    {
+      "path": "provenance/C-RADIOv4-H-AV-README.md",
+      "url": "https://huggingface.co/nvidia/C-RADIOv4-H-AV/resolve/2d825817ef75b12d7f20e44fa21b555cca94d63c/README.md",
+      "sha256": "2171158114091f11f8c7fe9e75fcfa5110529877ba087daae7d1c8aadbe14d07",
+      "size": 18114
+    },
+    {
+      "path": "models/huggingface/hub/models--google--siglip2-giant-opt-patch16-384/snapshots/a713301b217d38485fb2204c808367d10bc3cc40/README.md",
+      "url": "https://huggingface.co/google/siglip2-giant-opt-patch16-384/resolve/a713301b217d38485fb2204c808367d10bc3cc40/README.md",
+      "sha256": "48a8c5cd2873b1043f965b020f89da2d601e8213acb7713a1686d985a3c031e4",
+      "size": 3386
+    },
+    {
+      "path": "models/huggingface/hub/models--google--siglip2-giant-opt-patch16-384/snapshots/a713301b217d38485fb2204c808367d10bc3cc40/config.json",
+      "url": "https://huggingface.co/google/siglip2-giant-opt-patch16-384/resolve/a713301b217d38485fb2204c808367d10bc3cc40/config.json",
+      "sha256": "04d69dffcd86c212b5433f791ac685a54a951c00da5ed556e968f10aa101f663",
+      "size": 537
+    },
+    {
+      "path": "models/huggingface/hub/models--google--siglip2-giant-opt-patch16-384/snapshots/a713301b217d38485fb2204c808367d10bc3cc40/model-00001-of-00002.safetensors",
+      "url": "https://huggingface.co/google/siglip2-giant-opt-patch16-384/resolve/a713301b217d38485fb2204c808367d10bc3cc40/model-00001-of-00002.safetensors",
+      "sha256": "9f6da5ad2e3178b0c1197b740c9ffefee0bc733ee8759095a5ea8c4c845a3f4e",
+      "size": 4994453512
+    },
+    {
+      "path": "models/huggingface/hub/models--google--siglip2-giant-opt-patch16-384/snapshots/a713301b217d38485fb2204c808367d10bc3cc40/model-00002-of-00002.safetensors",
+      "url": "https://huggingface.co/google/siglip2-giant-opt-patch16-384/resolve/a713301b217d38485fb2204c808367d10bc3cc40/model-00002-of-00002.safetensors",
+      "sha256": "06e64949dd7cafc4d278723533e2591145ae8e5616d2c0c5d8458de25ceede34",
+      "size": 2493222896
+    },
+    {
+      "path": "models/huggingface/hub/models--google--siglip2-giant-opt-patch16-384/snapshots/a713301b217d38485fb2204c808367d10bc3cc40/model.safetensors.index.json",
+      "url": "https://huggingface.co/google/siglip2-giant-opt-patch16-384/resolve/a713301b217d38485fb2204c808367d10bc3cc40/model.safetensors.index.json",
+      "sha256": "3766cd1194767496943ae5deb6add8c994b41158c69e6c13d4037cbaf8a4e118",
+      "size": 101251
+    },
+    {
+      "path": "models/huggingface/hub/models--google--siglip2-giant-opt-patch16-384/snapshots/a713301b217d38485fb2204c808367d10bc3cc40/preprocessor_config.json",
+      "url": "https://huggingface.co/google/siglip2-giant-opt-patch16-384/resolve/a713301b217d38485fb2204c808367d10bc3cc40/preprocessor_config.json",
+      "sha256": "fb2817d3523ca3b666c859f15320c7138416bc38ffc515e2963f78c868c51c90",
+      "size": 394
+    },
+    {
+      "path": "models/huggingface/hub/models--google--siglip2-giant-opt-patch16-384/snapshots/a713301b217d38485fb2204c808367d10bc3cc40/special_tokens_map.json",
+      "url": "https://huggingface.co/google/siglip2-giant-opt-patch16-384/resolve/a713301b217d38485fb2204c808367d10bc3cc40/special_tokens_map.json",
+      "sha256": "baec30ea10906f16adb8c18af7a34023002c1746542612b8b41c9f09e1351351",
+      "size": 636
+    },
+    {
+      "path": "models/huggingface/hub/models--google--siglip2-giant-opt-patch16-384/snapshots/a713301b217d38485fb2204c808367d10bc3cc40/tokenizer.json",
+      "url": "https://huggingface.co/google/siglip2-giant-opt-patch16-384/resolve/a713301b217d38485fb2204c808367d10bc3cc40/tokenizer.json",
+      "sha256": "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322",
+      "size": 34363039
+    },
+    {
+      "path": "models/huggingface/hub/models--google--siglip2-giant-opt-patch16-384/snapshots/a713301b217d38485fb2204c808367d10bc3cc40/tokenizer.model",
+      "url": "https://huggingface.co/google/siglip2-giant-opt-patch16-384/resolve/a713301b217d38485fb2204c808367d10bc3cc40/tokenizer.model",
+      "sha256": "61a7b147390c64585d6c3543dd6fc636906c9af3865a5548f27f31aee1d4c8e2",
+      "size": 4241003
+    },
+    {
+      "path": "models/huggingface/hub/models--google--siglip2-giant-opt-patch16-384/snapshots/a713301b217d38485fb2204c808367d10bc3cc40/tokenizer_config.json",
+      "url": "https://huggingface.co/google/siglip2-giant-opt-patch16-384/resolve/a713301b217d38485fb2204c808367d10bc3cc40/tokenizer_config.json",
+      "sha256": "14afe629fe4959b9e0d51e1852b8d9f7ad074f90a1a7125a4fcdd17f06e78fc8",
+      "size": 47164
+    },
+    {
+      "path": "models/huggingface/hub/models--google--siglip2-giant-opt-patch16-384/snapshots/a713301b217d38485fb2204c808367d10bc3cc40/.gitattributes",
+      "url": "https://huggingface.co/google/siglip2-giant-opt-patch16-384/resolve/a713301b217d38485fb2204c808367d10bc3cc40/.gitattributes",
+      "sha256": "34448b82c17d60fec9b65b1f093c115ddbaadc04beb1b0140b6bfed2e012a930",
+      "size": 1570
+    },
+    {
+      "path": "provenance/C-RADIOv4-H-README.md",
+      "url": "https://huggingface.co/nvidia/C-RADIOv4-H/resolve/0057b339059c0b9e1b4ba996f975410ebbfdfcc8/README.md",
+      "size": 13995,
+      "sha256": "be08bbaf49b38c62eb8496ebfd9b92292b4258838ade3d0e13e18d86978192d7"
+    },
+    {
+      "path": "provenance/dependency-sources/fastapi-0.135.1.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/e7/7b/f8e0211e9380f7195ba3f3d40c292594fd81ba8ec4629e3854c353aaca45/fastapi-0.135.1.tar.gz",
+      "sha256": "d04115b508d936d254cea545b7312ecaa58a7b3a0f84952535b4c9afae7668cd",
+      "package": "fastapi",
+      "version": "0.135.1",
+      "license": "MIT",
+      "size": 394962
+    },
+    {
+      "path": "provenance/dependency-sources/ftfy-6.3.1.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/a5/d3/8650919bc3c7c6e90ee3fa7fd618bf373cbbe55dff043bd67353dbb20cd8/ftfy-6.3.1.tar.gz",
+      "sha256": "9b3c3d90f84fb267fe64d375a07b7f8912d817cf86009ae134aa03e1819506ec",
+      "package": "ftfy",
+      "version": "6.3.1",
+      "license": "Apache-2.0",
+      "size": 308927
+    },
+    {
+      "path": "provenance/dependency-sources/huggingface_hub-0.36.2.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/7c/b7/8cb61d2eece5fb05a83271da168186721c450eb74e3c31f7ef3169fa475b/huggingface_hub-0.36.2.tar.gz",
+      "sha256": "1934304d2fb224f8afa3b87007d58501acfda9215b334eed53072dd5e815ff7a",
+      "package": "huggingface_hub",
+      "version": "0.36.2",
+      "license": "Apache-2.0",
+      "size": 649782
+    },
+    {
+      "path": "provenance/dependency-sources/open_clip_torch-3.3.0.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/4a/1f/2bc9795047fa2c1ad2567ef78ce6dfc9a7b763fa534acee09a94da2a5b8f/open_clip_torch-3.3.0.tar.gz",
+      "sha256": "904b1a9f909df8281bb3de60ab95491cd2994a509177ea4f9d6292a84fe24d6d",
+      "package": "open_clip_torch",
+      "version": "3.3.0",
+      "license": "MIT",
+      "size": 1503380
+    },
+    {
+      "path": "provenance/dependency-sources/sentencepiece-0.2.1.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/15/15/2e7a025fc62d764b151ae6d0f2a92f8081755ebe8d4a64099accc6f77ba6/sentencepiece-0.2.1.tar.gz",
+      "sha256": "8138cec27c2f2282f4a34d9a016e3374cd40e5c6e9cb335063db66a0a3b71fad",
+      "package": "sentencepiece",
+      "version": "0.2.1",
+      "license": "Apache-2.0",
+      "size": 3228515
+    },
+    {
+      "path": "provenance/dependency-sources/starlette-0.52.1.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/c4/68/79977123bb7be889ad680d79a40f339082c1978b5cfcf62c2d8d196873ac/starlette-0.52.1.tar.gz",
+      "sha256": "834edd1b0a23167694292e94f597773bc3f89f362be6effee198165a35d62933",
+      "package": "starlette",
+      "version": "0.52.1",
+      "license": "BSD-3-Clause",
+      "size": 2653702
+    },
+    {
+      "path": "provenance/dependency-sources/timm-1.0.25.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/d7/2c/593109822fe735e637382aca6640c1102c19797f7791f1fd1dab2d6c3cb1/timm-1.0.25.tar.gz",
+      "sha256": "47f59fc2754725735cc81bb83bcbfce5bec4ebd5d4bb9e69da57daa92fcfa768",
+      "package": "timm",
+      "version": "1.0.25",
+      "license": "Apache-2.0",
+      "size": 2414743
+    },
+    {
+      "path": "provenance/dependency-sources/transformers-4.57.6.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/c4/35/67252acc1b929dc88b6602e8c4a982e64f31e733b804c14bc24b47da35e6/transformers-4.57.6.tar.gz",
+      "sha256": "55e44126ece9dc0a291521b7e5492b572e6ef2766338a610b9ab5afbb70689d3",
+      "package": "transformers",
+      "version": "4.57.6",
+      "license": "Apache-2.0",
+      "size": 10134912
+    },
+    {
+      "path": "provenance/dependency-sources/uvicorn-0.41.0.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/32/ce/eeb58ae4ac36fe09e3842eb02e0eb676bf2c53ae062b98f1b2531673efdd/uvicorn-0.41.0.tar.gz",
+      "sha256": "09d11cf7008da33113824ee5a1c6422d89fbc2ff476540d69a34c87fab8b571a",
+      "package": "uvicorn",
+      "version": "0.41.0",
+      "license": "BSD-3-Clause",
+      "size": 82633
+    }
+  ],
+  "av_model_revision": "2d825817ef75b12d7f20e44fa21b555cca94d63c"
+}

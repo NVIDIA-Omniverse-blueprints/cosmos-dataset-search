@@ -40,8 +40,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from src import cosmos_embed_oss
-from src.cosmos_embed_oss import model_integrity, runtime_check
-from src.cosmos_embed_oss.media_probe import GpuDecodeUnsupported
+from src.cosmos_embed_oss import model_integrity, runtime_check, transformers_compat
+from src.cosmos_embed_oss.media_probe import GpuDecodeUnavailable, GpuDecodeUnsupported
 
 BASE64_VIDEO_TOKEN = ";base64,"
 CE1_VIDEO_FRAME_COUNT = 8
@@ -50,6 +50,7 @@ DEFAULT_MAX_MEDIA_BYTES = 96 * 1024 * 1024
 DEFAULT_MEDIA_DOWNLOAD_TIMEOUT_SECONDS = 300.0
 DEFAULT_MEDIA_TMP_DIR = "/tmp/ram"
 DEFAULT_PYTORCH_VARIANT = "224p"
+DEFAULT_IMAGE_DECODER_CPU_THREADS = 4
 TORCH_COMPILE_MODE = "max-autotune-no-cudagraphs"
 VIDEO_PIPELINE_DEPTH = 4
 PRESIGNED_URL_ALLOWED_HOSTS_ENV = "COSMOS_EMBED_PRESIGNED_URL_ALLOWED_HOSTS"
@@ -83,6 +84,10 @@ class EmbeddingBackendError(RuntimeError):
 
 class EmbeddingInputError(EmbeddingBackendError):
     """Raised when request media is malformed or violates configured limits."""
+
+
+class EmbeddingUnavailableError(EmbeddingBackendError):
+    """Raised when capacity or a required runtime dependency is unavailable."""
 
 
 class MediaDownloadError(EmbeddingBackendError):
@@ -132,6 +137,7 @@ class BackendConfig:
     gpu_frames: bool = False
     gpu_video: bool = True
     preparation_workers: int = 1
+    image_decoder_cpu_threads: int = DEFAULT_IMAGE_DECODER_CPU_THREADS
 
 
 @dataclass(frozen=True)
@@ -199,7 +205,8 @@ def backend_config_from_env() -> BackendConfig:
         allow_hf_download=_bool_from_env("COSMOS_EMBED_ALLOW_HF_DOWNLOAD", False),
         hf_model_id=os.environ.get("COSMOS_EMBED_HF_MODEL_ID", DEFAULT_HF_MODEL_ID),
         hf_revision=os.environ.get(
-            "COSMOS_EMBED_HF_REVISION", model_integrity.MODEL_REVISION,
+            "COSMOS_EMBED_HF_REVISION",
+            model_integrity.MODEL_REVISION,
         ),
         media_tmp_dir=os.environ.get("COSMOS_EMBED_TMP_DIR", DEFAULT_MEDIA_TMP_DIR),
         media_download_timeout_seconds=_positive_float_from_env(
@@ -213,6 +220,10 @@ def backend_config_from_env() -> BackendConfig:
         preparation_workers=_positive_int_from_env(
             "COSMOS_EMBED_PREPARATION_WORKERS",
             1,
+        ),
+        image_decoder_cpu_threads=_positive_int_from_env(
+            "COSMOS_EMBED_IMAGE_DECODER_CPU_THREADS",
+            DEFAULT_IMAGE_DECODER_CPU_THREADS,
         ),
     )
 
@@ -408,7 +419,7 @@ def decode_video_frames_data_uri(
 
     try:
         import numpy as np
-        from PIL import Image
+        from PIL import Image, UnidentifiedImageError
     except ImportError as error:
         raise EmbeddingBackendError(
             "PyTorch CE1 video_frames backend requires Pillow and numpy"
@@ -426,7 +437,7 @@ def decode_video_frames_data_uri(
         try:
             with Image.open(BytesIO(frame_bytes)) as image:
                 frames.append(np.asarray(image.convert("RGB")))
-        except Exception as error:
+        except (UnidentifiedImageError, OSError) as error:
             raise EmbeddingInputError(
                 f"video frame {index} is not a supported image"
             ) from error
@@ -512,9 +523,7 @@ def download_presigned_video(
         with opener.open(request, timeout=timeout_seconds) as response:
             status = getattr(response, "status", 200)
             if status >= 400:
-                raise MediaDownloadError(
-                    f"presigned video download failed with HTTP {status}"
-                )
+                _raise_media_http_error(status)
             declared_size: int | None = None
             content_length = response.headers.get("Content-Length")
             if content_length is not None:
@@ -545,9 +554,10 @@ def download_presigned_video(
     except EmbeddingBackendError:
         raise
     except urllib.error.HTTPError as error:
-        raise MediaDownloadError(
-            f"presigned video download failed with HTTP {error.code}"
-        ) from error
+        try:
+            _raise_media_http_error(error.code)
+        finally:
+            error.close()
     except (
         OSError,
         urllib.error.URLError,
@@ -557,6 +567,17 @@ def download_presigned_video(
         raise MediaDownloadError(
             "failed to download presigned video payload"
         ) from error
+
+
+def _raise_media_http_error(status: int) -> None:
+    # Only a definitive missing resource is invalid input. Authorization,
+    # throttling, and upstream failures may be operational and retain 502.
+    # Do not include URLs, signed query strings, or remote response bodies.
+    if status in (404, 410):
+        raise EmbeddingInputError(
+            f"remote media was not found or is no longer available (HTTP {status})"
+        )
+    raise MediaDownloadError(f"presigned video download failed with HTTP {status}")
 
 
 class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
@@ -963,6 +984,10 @@ class PyTorchCosmosEmbedBackend:
                 "CE1 requires GPU video decoding; "
                 "COSMOS_EMBED_GPU_VIDEO=false is not supported"
             )
+        if config.image_decoder_cpu_threads < 1:
+            raise EmbeddingBackendError(
+                "COSMOS_EMBED_IMAGE_DECODER_CPU_THREADS must be positive"
+            )
         self._config = config
         self._variant = config.variant.lower()
         self._model_reference = _resolve_pytorch_model_reference(config, self._variant)
@@ -997,13 +1022,26 @@ class PyTorchCosmosEmbedBackend:
         _validate_backend_batch(inputs, input_kinds)
         runtime = self._ensure_runtime()
         kinds = set(input_kinds)
-        if kinds == {"text"}:
-            return self._embed_text_batch(runtime, inputs)
-        if kinds == {"video"}:
-            if self._preparation_pool is None:
-                return self._embed_video_batch(runtime, inputs)
-            with self._video_request_slots:
-                return self._embed_video_batch(runtime, inputs)
+        try:
+            if kinds == {"text"}:
+                return self._embed_text_batch(runtime, inputs)
+            if kinds == {"video"}:
+                if self._preparation_pool is None:
+                    return self._embed_video_batch(runtime, inputs)
+                with self._video_request_slots:
+                    return self._embed_video_batch(runtime, inputs)
+        except (EmbeddingInputError, MediaDownloadError, EmbeddingUnavailableError):
+            raise
+        except Exception as error:
+            if _is_unavailable_backend_error(error, runtime.torch):
+                raise EmbeddingUnavailableError(
+                    "embedding capacity or media processing is unavailable"
+                ) from error
+            if isinstance(error, EmbeddingBackendError):
+                raise
+            raise EmbeddingBackendError(
+                "failed to execute embedding request"
+            ) from error
         unsupported_kinds = sorted(kinds - {"text", "video"})
         if unsupported_kinds:
             raise EmbeddingBackendError(
@@ -1028,7 +1066,7 @@ class PyTorchCosmosEmbedBackend:
                     ),
                 )
             except runtime_check.RuntimeDependencyError as error:
-                raise EmbeddingBackendError(str(error)) from error
+                raise EmbeddingUnavailableError(str(error)) from error
 
             torch = runtime_modules["torch"]
             transformers = runtime_modules["transformers"]
@@ -1037,20 +1075,25 @@ class PyTorchCosmosEmbedBackend:
 
             device = self._config.device or _default_torch_device(torch)
             if not str(device).startswith("cuda") or not torch.cuda.is_available():
-                raise EmbeddingBackendError(
+                raise EmbeddingUnavailableError(
                     "CE1 requires a CUDA GPU with NVDEC video decoding support"
                 )
             dtype = _default_torch_dtype(torch, device)
             # Resolve the pinned Hub snapshot (if explicitly enabled), then
             # verify local bytes BEFORE Transformers executes any custom code.
             verified_reference = _verified_model_reference(
-                self._config, self._model_reference,
+                self._config,
+                self._model_reference,
             )
             pretrained_kwargs = _from_pretrained_kwargs(
                 self._config,
                 verified_reference,
             )
             try:
+                if self._config.trust_remote_code:
+                    transformers_compat.prepare_model_class(
+                        verified_reference.reference
+                    )
                 model = AutoModel.from_pretrained(
                     verified_reference.reference,
                     **pretrained_kwargs,
@@ -1079,9 +1122,13 @@ class PyTorchCosmosEmbedBackend:
                         dtype=dtype,
                         resolution=int(self._variant.removesuffix("p")),
                     )
-            except EmbeddingBackendError:
-                raise
             except Exception as error:
+                if _is_unavailable_backend_error(error, torch):
+                    raise EmbeddingUnavailableError(
+                        "CE1 model initialization has insufficient capacity"
+                    ) from error
+                if isinstance(error, EmbeddingBackendError):
+                    raise
                 raise EmbeddingBackendError("failed to load CE1 model") from error
 
             self._runtime = _TorchRuntime(
@@ -1113,6 +1160,7 @@ class PyTorchCosmosEmbedBackend:
                 dtype=dtype,
                 resolution=int(self._variant.removesuffix("p")),
                 frame_count=CE1_VIDEO_FRAME_COUNT,
+                image_decoder_cpu_threads=self._config.image_decoder_cpu_threads,
             )
         except EmbeddingBackendError:
             raise
@@ -1218,11 +1266,8 @@ class PyTorchCosmosEmbedBackend:
                 )
                 try:
                     return runtime.gpu_media.decode_frames(frame_payloads)
-                except Exception as error:
-                    raise EmbeddingInputError(
-                        "video_frames payload contains an image the GPU decoder "
-                        "does not support; use JPEG or PNG frames"
-                    ) from error
+                except GpuDecodeUnsupported as error:
+                    raise EmbeddingInputError(str(error)) from error
             frames = decode_video_frames_data_uri(
                 data_uri,
                 tmp_dir=Path(self._config.media_tmp_dir),
@@ -1242,12 +1287,6 @@ class PyTorchCosmosEmbedBackend:
                     return runtime.gpu_media.decode_video(video.path)
                 except GpuDecodeUnsupported as error:
                     raise EmbeddingInputError(str(error)) from error
-                except Exception as error:
-                    raise EmbeddingInputError(
-                        "video payload could not be decoded by the GPU video "
-                        "decoder; re-encode to an NVDEC-supported codec such "
-                        "as H.264, HEVC, VP9, or AV1"
-                    ) from error
 
         videos = formulate_ce1_video_input(
             runtime.processor,
@@ -1255,6 +1294,23 @@ class PyTorchCosmosEmbedBackend:
             target_num_frames=target_num_frames,
         )
         return _as_torch_tensor(runtime.torch, videos)
+
+
+def _is_unavailable_backend_error(error: BaseException, torch: Any) -> bool:
+    """Recognize explicit capacity failures without guessing from error messages."""
+
+    out_of_memory = getattr(torch, "OutOfMemoryError", None)
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(
+            error, (MemoryError, GpuDecodeUnavailable, EmbeddingUnavailableError)
+        ):
+            return True
+        if isinstance(out_of_memory, type) and isinstance(error, out_of_memory):
+            return True
+        error = error.__cause__
+    return False
 
 
 def _as_flat_float_vector(embedding: Any) -> list[float]:
@@ -1330,6 +1386,7 @@ def _backend_env_fingerprint() -> tuple[str | None, ...]:
         os.environ.get("COSMOS_EMBED_GPU_FRAMES"),
         os.environ.get("COSMOS_EMBED_GPU_VIDEO"),
         os.environ.get("COSMOS_EMBED_PREPARATION_WORKERS"),
+        os.environ.get("COSMOS_EMBED_IMAGE_DECODER_CPU_THREADS"),
         os.environ.get(PRESIGNED_URL_ALLOWED_HOSTS_ENV),
         os.environ.get(PRESIGNED_URL_ALLOWED_HTTP_ORIGINS_ENV),
         os.environ.get(PRESIGNED_URL_ENDPOINT_ENV),
@@ -1636,11 +1693,11 @@ def _validate_backend_batch(inputs: Sequence[str], input_kinds: Sequence[str]) -
         raise EmbeddingBackendError("backend input count does not match input kinds")
 
 
-def _cached_hf_model_dir(model_id: str) -> Path | None:
+def _cached_hf_model_dir(model_id: str, revision: str) -> Path | None:
     cache_name = f"models--{model_id.replace('/', '--')}"
     for cache_root in _huggingface_cache_roots():
         model_dir = cache_root / cache_name
-        if (model_dir / "snapshots").is_dir():
+        if (model_dir / "snapshots" / revision).is_dir():
             return model_dir
     return None
 
@@ -1654,7 +1711,9 @@ def _verified_model_reference(
         if model_reference.source == "huggingface":
             from huggingface_hub import snapshot_download
 
-            model_integrity.validate_model_source(config.hf_model_id, config.hf_revision)
+            model_integrity.validate_model_source(
+                config.hf_model_id, config.hf_revision
+            )
             reference = snapshot_download(
                 repo_id=config.hf_model_id,
                 revision=config.hf_revision,
@@ -1667,7 +1726,9 @@ def _verified_model_reference(
             f"CE1 model integrity verification failed: {error}"
         ) from error
     except Exception as error:
-        raise EmbeddingBackendError("failed to obtain the approved CE1 snapshot") from error
+        raise EmbeddingBackendError(
+            "failed to obtain the approved CE1 snapshot"
+        ) from error
     # Both loaders use the SAME verified local snapshot. No remote model/code
     # resolution is allowed after verification, even in the opt-in Hub mode.
     return _ResolvedPytorchModel(str(verified), source="local", local_files_only=True)
@@ -1761,12 +1822,12 @@ def _resolve_pytorch_model_reference(
     except model_integrity.ModelIntegrityError as error:
         raise EmbeddingBackendError(str(error)) from error
     has_hf_auth_token = _has_hf_auth_token()
-    cached_model_dir = _cached_hf_model_dir(hf_model_id)
+    cached_model_dir = _cached_hf_model_dir(hf_model_id, config.hf_revision)
     if not has_hf_auth_token and cached_model_dir is None:
         raise EmbeddingBackendError(
             "COSMOS_EMBED_ALLOW_HF_DOWNLOAD=true requires HF_TOKEN or "
             "HUGGING_FACE_HUB_TOKEN, or cached Hugging Face model files for "
-            f"{hf_model_id}."
+            f"{hf_model_id} at revision {config.hf_revision}."
         )
 
     return _ResolvedPytorchModel(

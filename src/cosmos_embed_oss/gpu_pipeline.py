@@ -19,13 +19,18 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Sequence
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import cvcuda
 import nvidia.nvimgcodec as nvimgcodec
+from PIL import Image, UnidentifiedImageError
 
-from src.cosmos_embed_oss.backends import _linspace_frame_indices
+from src.cosmos_embed_oss.backends import (
+    DEFAULT_IMAGE_DECODER_CPU_THREADS,
+    _linspace_frame_indices,
+)
 from src.cosmos_embed_oss.media_probe import (
     GPU_DECODER_MAX_HEIGHT,
     GPU_DECODER_MAX_WIDTH,
@@ -45,11 +50,14 @@ class GpuMediaProcessor:
         dtype: Any,
         resolution: int,
         frame_count: int,
+        image_decoder_cpu_threads: int = DEFAULT_IMAGE_DECODER_CPU_THREADS,
     ) -> None:
         if resolution <= 0:
             raise ValueError("resolution must be positive")
         if frame_count <= 0:
             raise ValueError("frame_count must be positive")
+        if image_decoder_cpu_threads <= 0:
+            raise ValueError("image_decoder_cpu_threads must be positive")
 
         requested_device = torch.device(device)
         if requested_device.type != "cuda":
@@ -67,13 +75,14 @@ class GpuMediaProcessor:
         self._dtype = dtype
         self._resolution = resolution
         self._frame_count = frame_count
+        self._image_decoder_cpu_threads = image_decoder_cpu_threads
         self._tls = threading.local()
 
     def decode_frames(self, encoded_frames: Sequence[bytes]) -> Any:
         """Decode one clip of encoded images into a ``B,T,C,H,W`` tensor."""
 
         if len(encoded_frames) != self._frame_count:
-            raise ValueError(
+            raise GpuDecodeUnsupported(
                 f"expected {self._frame_count} video frames, got "
                 f"{len(encoded_frames)}"
             )
@@ -83,17 +92,27 @@ class GpuMediaProcessor:
             with self._torch.cuda.device(self._device):
                 state.image_decoder = nvimgcodec.Decoder(
                     device_id=self._device_index,
-                    max_num_cpu_threads=4,
+                    # Each preparation worker owns a decoder. Bound its CPU
+                    # executor instead of using nvImageCodec's all-core default.
+                    max_num_cpu_threads=self._image_decoder_cpu_threads,
                 )
 
         code_streams = []
         for index, payload in enumerate(encoded_frames):
             try:
-                code_streams.append(nvimgcodec.CodeStream(payload))
-            except Exception as error:
-                raise ValueError(
+                # Inspect headers only. Pixels remain decoded by nvImageCodec;
+                # its generic native errors do not prove that media is invalid.
+                with Image.open(BytesIO(payload)):
+                    pass
+            except (
+                UnidentifiedImageError,
+                OSError,
+                Image.DecompressionBombError,
+            ) as error:
+                raise GpuDecodeUnsupported(
                     f"video frame {index} is not a supported image"
                 ) from error
+            code_streams.append(nvimgcodec.CodeStream(payload))
 
         with (
             self._torch.cuda.device(self._device),
@@ -137,7 +156,7 @@ class GpuMediaProcessor:
                 unique_indices = sorted(set(frame_indices))
                 decoded = decoder.get_batch_frames_by_index(unique_indices)
                 if len(decoded) != len(unique_indices):
-                    raise ValueError(
+                    raise GpuDecodeUnsupported(
                         "PyNvVideoCodec returned an incomplete frame batch"
                     )
 
@@ -161,21 +180,15 @@ class GpuMediaProcessor:
                 f"GPU video decoder could not decode {metadata.description}: "
                 f"{error}; re-encode the video as H.264 or HEVC in MP4"
             ) from error
-        except Exception as error:
+        except Exception:
             state.video_decoder = None
-            raise GpuDecodeUnsupported(
-                f"GPU video decoder could not decode {metadata.description}; "
-                "re-encode the video as H.264 or HEVC in MP4"
-            ) from error
+            raise
 
     def _video_decoder(self, media_path: Path, state: Any, nvc: Any) -> Any:
         decoder = getattr(state, "video_decoder", None)
         if decoder is not None:
-            try:
-                decoder.reconfigure_decoder(str(media_path))
-                return decoder
-            except Exception:
-                state.video_decoder = None
+            decoder.reconfigure_decoder(str(media_path))
+            return decoder
 
         try:
             state.video_decoder = nvc.SimpleDecoder(
@@ -196,12 +209,7 @@ class GpuMediaProcessor:
     def _decoder_frame_count(self, decoder: Any) -> int:
         """Return the decoder frame count, rejecting unknown or empty media."""
 
-        try:
-            total_frames = len(decoder)
-        except Exception as error:
-            raise GpuDecodeUnsupported(
-                "video frame count is unavailable from the GPU decoder"
-            ) from error
+        total_frames = len(decoder)
         if total_frames is None or total_frames <= 0:
             raise GpuDecodeUnsupported("video reported no decodable frames")
         return int(total_frames)

@@ -25,7 +25,7 @@ def get_application(file, function):
     """
     Dynamically import the ASGI application from the given file and function name.
     """
-    module_path = file.replace("/", ".").rstrip(".py")
+    module_path = file.replace("/", ".").removesuffix(".py")
     module = __import__(module_path, fromlist=[function])
     return getattr(module, function)
 
@@ -35,8 +35,8 @@ class GunicornUvicornApplication(BaseApplication):
     Custom Gunicorn application class that loads the ASGI application and Gunicorn configuration.
     """
 
-    def __init__(self, application, options=None):
-        self.application = application
+    def __init__(self, application_factory, options=None):
+        self.application_factory = application_factory
         self.options = options or {}
         super().__init__()
 
@@ -46,17 +46,14 @@ class GunicornUvicornApplication(BaseApplication):
                 self.cfg.set(key.lower(), value)
 
     def load(self):
-        return self.application
+        # Native database clients must initialize after Gunicorn forks workers.
+        return self.application_factory()
 
 
 def run_visual_search():
     """Entry point for visual search service (called from pyproject.toml scripts)"""
     # Set default arguments for visual search service
-    sys.argv = [
-        sys.argv[0],
-        "src/visual_search/main.py", 
-        "app"
-    ]
+    sys.argv = [sys.argv[0], "src/visual_search/main.py", "app"]
     main()
 
 
@@ -76,9 +73,6 @@ def main():
     stem, extension = file.split(".")
     assert extension == "py", f"File should be a Python (.py) file! Got {extension}."
 
-    # Import the application
-    app = get_application(file, function)
-
     # Define Gunicorn options
     options = {
         "bind": f"0.0.0.0:{port}",
@@ -90,8 +84,10 @@ def main():
     }
 
     # Starting the Gunicorn server with Uvicorn workers
-    GunicornUvicornApplication(app, options=options).run()
+    GunicornUvicornApplication(
+        lambda: get_application(file, function), options=options
+    ).run()
 
 
 if __name__ == "__main__":
-    main() 
+    main()

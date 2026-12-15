@@ -20,7 +20,7 @@ kind: ClusterConfig
 metadata:
   name: $CLUSTER_NAME
   region: $AWS_REGION
-  version: "1.31"
+  version: "1.35"
 
 cloudWatch:
   clusterLogging:
@@ -30,18 +30,112 @@ iam:
   withOIDC: true
 
 managedNodeGroups:
+  # Cosmos Embed1 passed an embedding smoke test on this L4 host.
+  # 32 GiB host RAM accommodates its 16 GiB request and system overhead.
+  - name: cosmos-embed-gpu
+    instanceType: g6.2xlarge       # L4 24GB VRAM, 8 vCPU, 32 GiB RAM
+    desiredCapacity: 1
+    minSize: 1
+    maxSize: 1
+    labels:
+      role: cosmos-embed-gpu
+    taints:
+      - key: exclusive
+        value: cosmos-embed-gpu
+        effect: NoSchedule
+
+  # L4 for C-Radio microservice. Kept separate so image-search embedding
+  # benchmarks and customer C-Radio flows do not contend with CE1
+  # or Milvus GPU workloads.
+  - name: cradio-gpu
+    instanceType: g6.xlarge        # L4 24GB VRAM, 4 vCPU, 16 GiB RAM
+    desiredCapacity: 1
+    minSize: 1
+    maxSize: 1
+    volumeSize: 250                # C-Radio image/model layers exceed default node disk.
+    labels:
+      role: cradio-gpu
+    taints:
+      - key: exclusive
+        value: cradio-gpu
+        effect: NoSchedule
+
+  # caption-embedding-pool: begin (optional)
+  # L40S for caption semantic text embeddings. Kept separate from CE1,
+  # C-Radio, and Milvus so CI caption embedding upload/search does not
+  # contend with video/image embedding or vector search workloads.
+  - name: caption-embedding-gpu
+    instanceType: g6e.xlarge       # L40S 48GB VRAM, 4 vCPU, 32 GiB RAM
+    desiredCapacity: 1
+    minSize: 1
+    maxSize: 1
+    volumeSize: 250
+    labels:
+      role: caption-embedding-gpu
+    taints:
+      - key: exclusive
+        value: caption-embedding-gpu
+        effect: NoSchedule
+
+  # caption-embedding-pool: end
+
+  # milvus-gpu-pool: begin
+  # L4 for Milvus dataNode + queryNode (GPU CAGRA indexing + search)
   - name: cvs-gpu
-    instanceType: g6.xlarge
+    instanceType: g6.xlarge        # L4 24GB VRAM, 4 vCPU, 16 GiB RAM
     desiredCapacity: 2
     minSize: 2
     maxSize: 2
     labels:
       role: cvs-gpu
 
-  - name: milvus-query
-    instanceType: r7i.4xlarge  # 16 vCPU, 128 GB RAM
+  # milvus-gpu-pool: end
+
+  # refinement-pool: begin (omitted when refinement is disabled or uses Nano)
+  # Qwen3.5-35B-A3B BF16 uses one RTX PRO Server 6000 with 96 GB GPU memory.
+  # Select REFINEMENT_LLM_VARIANT=cr3-nano before provisioning to omit this
+  # pool and share the CR3 Nano L40S below for planning and judging as well.
+  - name: qwen-refinement-pool
+    instanceType: g7e.4xlarge      # RTX PRO Server 6000 96GB, one GPU per node
     desiredCapacity: 1
     minSize: 1
+    maxSize: 2
+    volumeSize: 250
+    labels:
+      role: qwen-refinement-pool
+    taints:
+      - key: exclusive
+        value: qwen-refinement-pool
+        effect: NoSchedule
+
+  # refinement-pool: end
+
+  # cosmos-reason-pool: begin (optional)
+  # OSS CR3 Nano uses one dedicated L40S for captions, query rewriting, multicam,
+  # and refinement evidence. g6e.4xlarge provides 128 GiB host RAM for checkpoint
+  # loading; the model chart keeps context length and concurrency bounded.
+  - name: cosmos-reason-pool
+    instanceType: g6e.4xlarge      # L40S 48GB, 16 vCPU, 128 GiB RAM
+    desiredCapacity: 1
+    minSize: 1
+    maxSize: 2
+    volumeSize: 200
+    labels:
+      role: cosmos-reason-pool
+    taints:
+      - key: exclusive
+        value: cosmos-reason-pool
+        effect: NoSchedule
+
+  # cosmos-reason-pool: end
+
+  # milvus-query-pool: begin
+  # Unused: queryNode moved to cvs-gpu (GPU_CAGRA requires GPU for search).
+  # Kept at 0 to avoid orphaned node group on existing clusters.
+  - name: milvus-query
+    instanceType: r7i.4xlarge
+    desiredCapacity: 0
+    minSize: 0
     maxSize: 1
     volumeSize: 120
     labels:
@@ -52,6 +146,8 @@ managedNodeGroups:
       - key: dedicated
         value: querynode
         effect: NoExecute
+
+  # milvus-query-pool: end
 
   - name: general-compute
     instanceType: m6i.2xlarge
