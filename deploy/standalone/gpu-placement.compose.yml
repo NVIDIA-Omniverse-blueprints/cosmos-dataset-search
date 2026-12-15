@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Explicit placement for a four-GPU host; Compose 2.24.4+ is required.
+# Milvus intentionally shares GPU 0 with CE1. Set MILVUS_GPU_ID to a spare GPU
+# to isolate it. Each model uses one GPU in this example. See the deployment guide.
+services:
+  milvus:
+    deploy:
+      resources:
+        reservations:
+          devices: !override
+            - driver: nvidia
+              device_ids: ["${MILVUS_GPU_ID:-0}"]
+              capabilities: [gpu]
+    environment:
+      # CUDA ordinals are local to the devices exposed to this container.
+      CUDA_VISIBLE_DEVICES: "0"
+  cosmos-embed:
+    deploy:
+      resources:
+        reservations:
+          devices: !override
+            - driver: nvidia
+              device_ids: ["${COSMOS_EMBED_GPU_ID:-0}"]
+              capabilities: [gpu]
+  cradio-v4-nim:
+    deploy:
+      resources:
+        reservations:
+          devices: !override
+            - driver: nvidia
+              device_ids: ["${CRADIO_GPU_ID:-1}"]
+              capabilities: [gpu]
+  cosmos-reason:
+    deploy:
+      resources:
+        reservations:
+          devices: !override
+            - driver: nvidia
+              device_ids: ["${COSMOS_REASON_GPU_ID:-2}"]
+              capabilities: [gpu]
+  caption-embedding-nim:
+    deploy:
+      resources:
+        reservations:
+          devices: !override
+            - driver: nvidia
+              device_ids: ["${CAPTION_EMBED_GPU_ID:-3}"]
+              capabilities: [gpu]

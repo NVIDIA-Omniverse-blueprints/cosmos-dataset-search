@@ -1,0 +1,12 @@
+# Evidence-only override: combine with base Qwen3.5 or values-qwen38.yaml.
+# RTX PRO 6000 TP2 candidate; pending RTX acceptance.
+models:
+  evidence:
+    repository: nvidia/Cosmos3-Super
+    revision: f543c56225b2e04d0ad141e29655be3a45d9c455
+    model: nvidia/cosmos3-super-reasoner
+    tensorParallelSize: 2
+    maxNumSeqs: 6
+    resources:
+      requests: {cpu: "4", memory: 64Gi, nvidia.com/gpu: 2}
+      limits: {cpu: "16", memory: 192Gi, nvidia.com/gpu: 2}

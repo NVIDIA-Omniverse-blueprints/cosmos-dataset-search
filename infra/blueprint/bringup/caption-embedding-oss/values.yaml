@@ -1,0 +1,27 @@
+image: docker.io/vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
+model: nvidia/Nemotron-3-Embed-8B-BF16
+revision: d1f2f25730bbd775b99b29185134bc86653bf2d1
+maxModelLen: 32768
+maxNumSeqs: 16
+gpuMemoryUtilization: "0.90"
+# Public model and container: no NGC credential or NIM runtime is needed.
+imagePullSecrets: []
+hfTokenSecret: ""
+nodeSelector:
+  role: caption-embedding-gpu
+tolerations:
+  - key: exclusive
+    operator: Equal
+    value: caption-embedding-gpu
+    effect: NoSchedule
+resources:
+  requests:
+    cpu: "2"
+    memory: 16Gi
+    ephemeral-storage: 40Gi
+    nvidia.com/gpu: 1
+  limits:
+    cpu: "4"
+    memory: 28Gi
+    ephemeral-storage: 80Gi
+    nvidia.com/gpu: 1

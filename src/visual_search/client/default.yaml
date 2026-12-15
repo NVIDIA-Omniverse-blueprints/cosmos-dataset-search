@@ -13,20 +13,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-index_config:
-  index_type: GPU_CAGRA
-  params:
-    intermediate_graph_degree: 64
-    graph_degree: 32
-    build_algo: "IVF_PQ"
-    cache_dataset_on_device: "true"
-    adapt_for_cpu: "true"
-  metric_type: "IP"
-collection_config:
-  properties:
-    mmap.enabled: true  # Enable mmap for CPU query optimization
+# Let the API's selected backend supply its own index and collection defaults.
+# Milvus GPU settings belong in an explicit --config-yaml, not every request.
+index_config: {}
+collection_config: {}
 tags:
-  default_index: GPU_CAGRA
+  storage-secrets: local-env  # For Docker Compose: use AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY env vars
 metadata_config:
   allow_dynamic_schema: true
   fields: []

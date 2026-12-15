@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Compatibility for scripts that opt into v4 with -f cradio-v4-compose.yml.
+# The base stack owns the service. Also enable v4 when the caller limits pipelines.
+services:
+  visual-search:
+    environment:
+      ALLOWED_PIPELINES: ${ALLOWED_PIPELINES:-cosmos_video_search_milvus,cosmos_pyramidal_video_search_milvus,cosmos_multicam_video_search_milvus},cradio_pyramid_v4_image_search_milvus,cradio_simple_v4_image_search_milvus

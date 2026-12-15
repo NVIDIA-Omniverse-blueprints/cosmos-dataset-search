@@ -60,7 +60,15 @@ from src.visual_search.client.io_utils import (
     DataFetcher,
     EmbeddingParquetProcessor,
     FileBatchProcessor,
+    check_ingestion_status,
+    ingestion_results,
+    ingestion_runtime,
     is_s3_path,
+)
+from src.visual_search.common.multicamera import (
+    CameraAdvisorConfig,
+    CameraRerankerConfig,
+    MultiCameraConfig,
 )
 
 IMAGE_EXTENSIONS: Final = [".jpeg", ".jpg", ".png", ".JPEG"]
@@ -131,6 +139,11 @@ class CollectionsConfig(BaseModel):
     collection_config: Dict[str, Any] = {}
     tags: Dict[str, Any] = {}
     metadata_config: MetadataConfig = MetadataConfig()
+    init_params: Optional[Dict[str, Any]] = None
+    cameras: Optional[str] = None
+
+    class Config:
+        extra = "forbid"
 
 
 class Collections:
@@ -144,12 +157,13 @@ class Collections:
         name: str = "Collection created with CDS client",
         profile: str = DEFAULT,
         index_type: Optional[str] = None,
+        camera_schema_yaml: Optional[str] = None,
     ) -> PrettyDict:
         """Create collection (index of vectors and metadata).
 
         :param pipeline: Pipeline used to create collection.
         :param collection_id: Optional uuid of collection.
-        :param config_yaml: JSON file with collection/index configuration.
+        :param config_yaml: YAML file with collection/index and camera configuration.
             For example,
             ```
             partition_key: ""
@@ -171,6 +185,7 @@ class Collections:
             ```
         :param name: Description of collection.
         :param profile: Credentials profile name for client.
+        :param camera_schema_yaml: Local YAML camera layout and prompt configuration.
         :param index_type: Override the index type (e.g., 'IVF_SQ8', 'GPU_CAGRA').
             Can also be set via CVDS_INDEX_TYPE environment variable.
         """
@@ -191,6 +206,13 @@ class Collections:
         with config_path.open("r", encoding="utf-8") as fp:
             yaml_content = yaml.safe_load(fp)
         configuration = CollectionsConfig(**yaml_content)
+        if camera_schema_yaml is not None:
+            with Path(camera_schema_yaml).open(encoding="utf-8") as stream:
+                camera_config = MultiCameraConfig.model_validate(yaml.safe_load(stream))
+            configuration.init_params = {
+                **(configuration.init_params or {}),
+                "multicamera": camera_config.model_dump(),
+            }
 
         # Override index_type if specified via parameter or environment variable
         override_index_type = index_type or os.getenv("CVDS_INDEX_TYPE")
@@ -211,6 +233,10 @@ class Collections:
                 else MetadataConfig()
             ),
         }
+        if configuration.init_params is not None:
+            payload["init_params"] = configuration.init_params
+        if configuration.cameras is not None:
+            payload["cameras"] = configuration.cameras
         response = requests.post(
             f"{cfg.api_endpoint}/v1/collections"
             + (f"?id={collection_id}" if collection_id else ""),
@@ -226,6 +252,44 @@ class Collections:
                 f"Got exception {e}. Response content: {response.content}"
             )
             raise e
+        return PrettyDict(response.json())
+
+    @staticmethod
+    def configure_camera_advisor(
+        collection_id: str,
+        config_yaml: str,
+        profile: str = DEFAULT,
+    ) -> PrettyDict:
+        """Merge advisor settings from YAML without changing the indexed layout."""
+        with Path(config_yaml).open(encoding="utf-8") as stream:
+            settings = CameraAdvisorConfig.model_validate(yaml.safe_load(stream))
+        cfg = load_profile(profile)
+        response = requests.patch(
+            f"{cfg.api_endpoint}/v1/collections/{collection_id}",
+            json={"camera_advisor": settings.model_dump(exclude_unset=True)},
+            headers=get_headers(cfg),
+            verify=False,
+        )
+        response.raise_for_status()
+        return PrettyDict(response.json())
+
+    @staticmethod
+    def configure_camera_reranker(
+        collection_id: str,
+        config_yaml: str,
+        profile: str = DEFAULT,
+    ) -> PrettyDict:
+        """Merge camera evidence and judge prompts; queued jobs keep their frozen settings."""
+        with Path(config_yaml).open(encoding="utf-8") as stream:
+            settings = CameraRerankerConfig.model_validate(yaml.safe_load(stream))
+        cfg = load_profile(profile)
+        response = requests.patch(
+            f"{cfg.api_endpoint}/v1/collections/{collection_id}",
+            json={"camera_reranker": settings.model_dump(exclude_unset=True)},
+            headers=get_headers(cfg),
+            verify=False,
+        )
+        response.raise_for_status()
         return PrettyDict(response.json())
 
     @staticmethod
@@ -389,6 +453,11 @@ class Ingest:
                 f"Embeddings ingestion only supports S3 parquet datasets (s3://...). Got: {parquet_dataset}"
             )
 
+        if num_workers < 1:
+            raise ValueError("num_workers must be at least 1")
+        if timeout <= 0:
+            raise ValueError("timeout must be greater than 0")
+
         cfg = load_profile(profile)
         token = get_token(cfg)
 
@@ -403,126 +472,117 @@ class Ingest:
         # paginating through files, especially from remote key-value store,
         # can be time-consuming, so we spawn a separate actor that fetches files
         # and feeds the batches to Ray batch processor pool asynchronously.
-        ray.init()
-        job_queue = Queue()
-        result_queue = Queue()
-        data_fetcher = DataFetcher.remote(  # type: ignore
-            queue=job_queue,
-            directory_path=parquet_dataset,
-            extensions=[".parquet"],
-            s3_profile=s3_profile,
-            batch_size=1,
-            limit=limit,
-            nb_consumer=num_workers,
-        )
-        fetcher_task = data_fetcher.fetch_data.remote()
-        processors = [
-            EmbeddingParquetProcessor.remote(  # type: ignore
-                job_queue,
-                result_queue,
-                endpoint_url=cfg.api_endpoint,
-                collection_id=collection_id,
-                embeddings_col=embeddings_col,
-                id_cols=id_cols,
-                metadata_cols=metadata_cols,
-                fillna=fillna,
+        with ingestion_runtime():
+            job_queue = Queue()
+            result_queue = Queue()
+            data_fetcher = DataFetcher.remote(  # type: ignore
+                queue=job_queue,
+                directory_path=parquet_dataset,
+                extensions=[".parquet"],
                 s3_profile=s3_profile,
-                timeout=timeout,
-                token=token,
+                batch_size=1,
+                limit=limit,
+                nb_consumer=num_workers,
             )
-            for _ in range(num_workers)
-        ]
-        processor_tasks = [processor.process_data.remote() for processor in processors]  # type: ignore
+            fetcher_task = data_fetcher.fetch_data.remote()
+            processors = [
+                EmbeddingParquetProcessor.remote(  # type: ignore
+                    job_queue,
+                    result_queue,
+                    endpoint_url=cfg.api_endpoint,
+                    collection_id=collection_id,
+                    embeddings_col=embeddings_col,
+                    id_cols=id_cols,
+                    metadata_cols=metadata_cols,
+                    fillna=fillna,
+                    s3_profile=s3_profile,
+                    timeout=timeout,
+                    token=token,
+                )
+                for _ in range(num_workers)
+            ]
+            processor_tasks = [processor.process_data.remote() for processor in processors]  # type: ignore
 
-        # set up monitoring console
-        console = Console()
-        console.log(f":brain: Spawned {len(processor_tasks)} parquet batch processors.")
-        overall_progress = Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            MofNCompleteColumn(),
-            BarColumn(),
-            TaskProgressColumn(),
-            TimeElapsedColumn(),
-            TimeRemainingColumn(),
-        )
-        pbar = overall_progress.add_task("[green]Processed files:", total=None)
-        status_progress = Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            MofNCompleteColumn(),
-            TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
-        )
-        progress_table = Table.grid()
-        progress_table.add_row(
-            Panel.fit(
-                overall_progress,
-                title="[b]File ingestion",
-                border_style="green",
-                padding=(1, 1),
-            ),
-            Panel.fit(
-                status_progress,
-                title="[b]Responses",
-                border_style="red",
-                padding=(1, 1),
-            ),
-        )
+            # set up monitoring console
+            console = Console()
+            console.log(
+                f":brain: Spawned {len(processor_tasks)} parquet batch processors."
+            )
+            overall_progress = Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                MofNCompleteColumn(),
+                BarColumn(),
+                TaskProgressColumn(),
+                TimeElapsedColumn(),
+                TimeRemainingColumn(),
+            )
+            pbar = overall_progress.add_task("[green]Processed files:", total=None)
+            status_progress = Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                MofNCompleteColumn(),
+                TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+            )
+            progress_table = Table.grid()
+            progress_table.add_row(
+                Panel.fit(
+                    overall_progress,
+                    title="[b]File ingestion",
+                    border_style="green",
+                    padding=(1, 1),
+                ),
+                Panel.fit(
+                    status_progress,
+                    title="[b]Responses",
+                    border_style="red",
+                    padding=(1, 1),
+                ),
+            )
 
-        # start logging
-        total = 0
-        status_codes: DefaultDict[int, int] = defaultdict(lambda: 0)
-        prog_tasks = dict()
-        nb_processed = 0
-        log_writer = CSVLogger(output_log) if output_log else None
-        if log_writer:
-            console.log(f":book: Logging responses in {output_log}")
-        workers_done = 0
+            # start logging
+            total = 0
+            status_codes: DefaultDict[int, int] = defaultdict(lambda: 0)
+            prog_tasks = dict()
+            nb_processed = 0
+            log_writer = CSVLogger(output_log) if output_log else None
+            if log_writer:
+                console.log(f":book: Logging responses in {output_log}")
 
-        # When a hard limit is provided we can set the total immediately so the
-        # progress bar shows 0/<limit> instead of 0/? for the first batch.
-        if limit:
-            overall_progress.update(pbar, total=limit)
+            # When a hard limit is provided we can set the total immediately so the
+            # progress bar shows 0/<limit> instead of 0/? for the first batch.
+            if limit:
+                overall_progress.update(pbar, total=limit)
 
-        with Live(progress_table, refresh_per_second=1, console=console):
-            while True:
-                result = result_queue.get(block=True, timeout=timeout)
-                if result is None:
-                    workers_done += 1
-                    if workers_done == num_workers:
-                        break
-                    continue
-                response, files = result
-                status_code = response.status_code
-                nb_processed += len(files)
-                status_codes[status_code] += len(files)
-                if status_code not in prog_tasks:
-                    prog_tasks[status_code] = status_progress.add_task(
-                        f"[yellow] Status code {status_code}:",
-                        total=None,
+            with Live(progress_table, refresh_per_second=1, console=console):
+                for response, files in ingestion_results(
+                    fetcher_task, processor_tasks, result_queue, timeout
+                ):
+                    status_code = response.status_code
+                    nb_processed += len(files)
+                    status_codes[status_code] += len(files)
+                    if status_code not in prog_tasks:
+                        prog_tasks[status_code] = status_progress.add_task(
+                            f"[yellow] Status code {status_code}:",
+                            total=None,
+                        )
+                    total = max([total, nb_processed, job_queue.size()])
+                    overall_progress.update(pbar, advance=len(files), total=total)
+                    status_progress.update(
+                        prog_tasks[status_code], advance=len(files), total=total
                     )
-                total = (
-                    max([total, nb_processed, job_queue.size()])
-                    if result is not None
-                    else nb_processed
-                )
-                overall_progress.update(pbar, advance=len(files), total=total)
-                status_progress.update(
-                    prog_tasks[status_code], advance=len(files), total=total
-                )
-                if log_writer:
-                    log_writer.log(files=files, status=status_code)
-
-        # Wait for the DataFetcher to complete
-        ray.get(fetcher_task)
-        ray.shutdown()
+                    if log_writer:
+                        log_writer.log(files=files, status=status_code)
 
         console.log(":rocket: Finished processing job queue!")
         for k, v in status_codes.items():
-            if k == 200:
+            if k == 202:
+                console.log(f"[green]Accepted {v} files for asynchronous processing")
+            elif 200 <= k < 300:
                 console.log(f"[green]Processed {v} files successfully")
             else:
                 console.log(f"[yellow]{v} files returned status code {k}")
+        check_ingestion_status(status_codes)
         return status_codes
 
     @staticmethod
@@ -579,6 +639,11 @@ class Ingest:
                 f"{existence_check} not supported! Available are {SUPPORTED_EXISTENCE_CHECKS}"
             )
 
+        if num_workers < 1:
+            raise ValueError("num_workers must be at least 1")
+        if timeout <= 0:
+            raise ValueError("timeout must be greater than 0")
+
         cfg = load_profile(profile)
         token = get_token(cfg)
 
@@ -603,123 +668,114 @@ class Ingest:
         # paginating through files, especially from remote key-value store,
         # can be time-consuming, so we spawn a separate actor that fetches files
         # and feeds the batches to Ray batch processor pool asynchronously.
-        ray.init()
-        job_queue = Queue()
-        result_queue = Queue()
-        data_fetcher = DataFetcher.remote(  # type: ignore
-            queue=job_queue,
-            directory_path=directory_path,
-            extensions=extensions,
-            s3_profile=s3_profile,
-            batch_size=batch_size,
-            limit=limit,
-            nb_consumer=num_workers,
-        )
-        fetcher_task = data_fetcher.fetch_data.remote()
-        processors = [
-            FileBatchProcessor.remote(  # type: ignore
-                job_queue,
-                result_queue,
-                endpoint_url=cfg.api_endpoint,
-                collection_id=collection_id,
-                metadata=metadata_dict,
-                base_path=base_path,
+        with ingestion_runtime():
+            job_queue = Queue()
+            result_queue = Queue()
+            data_fetcher = DataFetcher.remote(  # type: ignore
+                queue=job_queue,
+                directory_path=directory_path,
+                extensions=extensions,
                 s3_profile=s3_profile,
-                timeout=timeout,
-                token=token,
-                existence_check=existence_check,
+                batch_size=batch_size,
+                limit=limit,
+                nb_consumer=num_workers,
             )
-            for _ in range(num_workers)
-        ]
-        processor_tasks = [processor.process_data.remote() for processor in processors]  # type: ignore
+            fetcher_task = data_fetcher.fetch_data.remote()
+            processors = [
+                FileBatchProcessor.remote(  # type: ignore
+                    job_queue,
+                    result_queue,
+                    endpoint_url=cfg.api_endpoint,
+                    collection_id=collection_id,
+                    metadata=metadata_dict,
+                    base_path=base_path,
+                    s3_profile=s3_profile,
+                    timeout=timeout,
+                    token=token,
+                    existence_check=existence_check,
+                )
+                for _ in range(num_workers)
+            ]
+            processor_tasks = [processor.process_data.remote() for processor in processors]  # type: ignore
 
-        # set up monitoring console
-        console = Console()
-        console.log(f":brain: Spawned {len(processor_tasks)} file batch processors.")
-        overall_progress = Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            MofNCompleteColumn(),
-            BarColumn(),
-            TaskProgressColumn(),
-            TimeElapsedColumn(),
-            TimeRemainingColumn(),
-        )
-        pbar = overall_progress.add_task("[green]Processed files:", total=None)
-        status_progress = Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            MofNCompleteColumn(),
-            TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
-        )
-        progress_table = Table.grid()
-        progress_table.add_row(
-            Panel.fit(
-                overall_progress,
-                title="[b]File ingestion",
-                border_style="green",
-                padding=(1, 1),
-            ),
-            Panel.fit(
-                status_progress,
-                title="[b]Responses",
-                border_style="red",
-                padding=(1, 1),
-            ),
-        )
+            # set up monitoring console
+            console = Console()
+            console.log(
+                f":brain: Spawned {len(processor_tasks)} file batch processors."
+            )
+            overall_progress = Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                MofNCompleteColumn(),
+                BarColumn(),
+                TaskProgressColumn(),
+                TimeElapsedColumn(),
+                TimeRemainingColumn(),
+            )
+            pbar = overall_progress.add_task("[green]Processed files:", total=None)
+            status_progress = Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                MofNCompleteColumn(),
+                TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+            )
+            progress_table = Table.grid()
+            progress_table.add_row(
+                Panel.fit(
+                    overall_progress,
+                    title="[b]File ingestion",
+                    border_style="green",
+                    padding=(1, 1),
+                ),
+                Panel.fit(
+                    status_progress,
+                    title="[b]Responses",
+                    border_style="red",
+                    padding=(1, 1),
+                ),
+            )
 
-        # start logging
-        total = 0
-        status_codes: DefaultDict[int, int] = defaultdict(lambda: 0)
-        prog_tasks = dict()
-        nb_processed = 0
-        log_writer = CSVLogger(output_log) if output_log else None
-        if log_writer:
-            console.log(f":book: Logging responses in {output_log}")
-        workers_done = 0
-        
-        if limit:
-            overall_progress.update(pbar, total=limit)
+            # start logging
+            total = 0
+            status_codes: DefaultDict[int, int] = defaultdict(lambda: 0)
+            prog_tasks = dict()
+            nb_processed = 0
+            log_writer = CSVLogger(output_log) if output_log else None
+            if log_writer:
+                console.log(f":book: Logging responses in {output_log}")
 
-        with Live(progress_table, refresh_per_second=1, console=console):
-            while True:
-                result = result_queue.get(block=True, timeout=timeout)
-                if result is None:
-                    workers_done += 1
-                    if workers_done == num_workers:
-                        break
-                    continue
-                response, files = result
-                status_code = response.status_code
-                nb_processed += len(files)
-                status_codes[status_code] += len(files)
-                if status_code not in prog_tasks:
-                    prog_tasks[status_code] = status_progress.add_task(
-                        f"[yellow] Status code {status_code}:",
-                        total=None,
+            if limit:
+                overall_progress.update(pbar, total=limit)
+
+            with Live(progress_table, refresh_per_second=1, console=console):
+                for response, files in ingestion_results(
+                    fetcher_task, processor_tasks, result_queue, timeout
+                ):
+                    status_code = response.status_code
+                    nb_processed += len(files)
+                    status_codes[status_code] += len(files)
+                    if status_code not in prog_tasks:
+                        prog_tasks[status_code] = status_progress.add_task(
+                            f"[yellow] Status code {status_code}:",
+                            total=None,
+                        )
+                    total = max([total, nb_processed, batch_size * job_queue.size()])
+                    overall_progress.update(pbar, advance=len(files), total=total)
+                    status_progress.update(
+                        prog_tasks[status_code], advance=len(files), total=total
                     )
-                total = (
-                    max([total, nb_processed, batch_size * job_queue.size()])
-                    if result is not None
-                    else nb_processed
-                )
-                overall_progress.update(pbar, advance=len(files), total=total)
-                status_progress.update(
-                    prog_tasks[status_code], advance=len(files), total=total
-                )
-                if log_writer:
-                    log_writer.log(files=files, status=status_code)
-
-        # Wait for the DataFetcher to complete
-        ray.get(fetcher_task)
-        ray.shutdown()
+                    if log_writer:
+                        log_writer.log(files=files, status=status_code)
 
         console.log(":rocket: Finished processing job queue!")
         for k, v in status_codes.items():
-            if k == 200:
+            if k == 202:
+                console.log(f"[green]Accepted {v} files for asynchronous processing")
+            elif 200 <= k < 300:
                 console.log(f"[green]Processed {v} files successfully")
             else:
                 console.log(f"[yellow]{v} files returned status code {k}")
+        check_ingestion_status(status_codes)
         return status_codes
 
 
@@ -727,7 +783,7 @@ class Config:
     @staticmethod
     def set(profile: str = DEFAULT) -> None:
         """Configure credentials for a specific profile.
-        
+
         :param profile: Profile name to configure (default: 'default')
         """
         configure_credentials(profile=profile)
@@ -771,6 +827,157 @@ class Pipelines:
 #   --from-literal=key2=value2
 
 
+class Captions:
+    """Caption management commands for CDS."""
+
+    @staticmethod
+    def upload(
+        parquet_path: str,
+        model_name: str = "default",
+        data_source: str = "",
+        profile: str = DEFAULT,
+    ) -> PrettyDict:
+        """Upload captions from a local parquet file.
+
+        :param parquet_path: Path to parquet file with columns: clip_id, summary.
+        :param model_name: Caption model name.
+        :param data_source: Data source identifier.
+        :param profile: CDS profile name.
+        """
+        p = load_profile(profile)
+        headers = get_headers(p)
+        with open(parquet_path, "rb") as f:
+            resp = requests.post(
+                f"{p.api_endpoint}/captions/upload",
+                files={
+                    "file": (Path(parquet_path).name, f, "application/octet-stream")
+                },
+                params={"model_name": model_name, "data_source": data_source},
+                headers=headers,
+                verify=False,
+            )
+        resp.raise_for_status()
+        return PrettyDict(resp.json())
+
+    @staticmethod
+    def bulk_insert(
+        parquet_paths: Union[List[str], str],
+        access_key: Optional[str] = None,
+        secret_key: Optional[str] = None,
+        endpoint_url: Optional[str] = None,
+        model_name_override: Optional[str] = None,
+        data_source_override: Optional[str] = None,
+        profile: str = DEFAULT,
+    ) -> PrettyDict:
+        """Bulk insert captions from S3 parquet files.
+
+        :param parquet_paths: S3 path(s) to parquet files (comma-separated or list).
+        :param access_key: AWS access key.
+        :param secret_key: AWS secret key.
+        :param endpoint_url: S3 endpoint URL (for LocalStack, MinIO).
+        :param model_name_override: Override model_name for all rows.
+        :param data_source_override: Override data_source for all rows.
+        :param profile: CDS profile name.
+        """
+        if isinstance(parquet_paths, str):
+            parquet_paths = [p.strip() for p in parquet_paths.split(",")]
+        p = load_profile(profile)
+        headers = get_headers(p)
+        headers["Content-Type"] = "application/json"
+        body = {"parquet_paths": parquet_paths}
+        if access_key:
+            body["access_key"] = access_key
+        if secret_key:
+            body["secret_key"] = secret_key
+        if endpoint_url:
+            body["endpoint_url"] = endpoint_url
+        if model_name_override:
+            body["model_name_override"] = model_name_override
+        if data_source_override:
+            body["data_source_override"] = data_source_override
+        resp = requests.post(
+            f"{p.api_endpoint}/captions/bulk-insert",
+            json=body,
+            headers=headers,
+            verify=False,
+        )
+        resp.raise_for_status()
+        return PrettyDict(resp.json())
+
+    @staticmethod
+    def search(
+        query: str,
+        data_sources: Optional[str] = None,
+        extra_queries: Optional[str] = None,
+        limit: int = 5000,
+        profile: str = DEFAULT,
+    ) -> PrettyDict:
+        """Search captions by keyword.
+
+        :param query: Keyword search query.
+        :param data_sources: Comma-separated data source filter.
+        :param extra_queries: Comma-separated additional queries for union search.
+        :param limit: Max results.
+        :param profile: CDS profile name.
+        """
+        p = load_profile(profile)
+        headers = get_headers(p)
+        headers["Content-Type"] = "application/json"
+        body: Dict[str, Any] = {"query": query, "limit": limit}
+        if data_sources:
+            body["data_sources"] = [s.strip() for s in data_sources.split(",")]
+        if extra_queries:
+            body["extra_queries"] = [q.strip() for q in extra_queries.split(",")]
+        resp = requests.post(
+            f"{p.api_endpoint}/captions/search",
+            json=body,
+            headers=headers,
+            verify=False,
+        )
+        resp.raise_for_status()
+        return PrettyDict(resp.json())
+
+    @staticmethod
+    def get(
+        clip_id: str, model_name: Optional[str] = None, profile: str = DEFAULT
+    ) -> PrettyDict:
+        """Get captions for a clip.
+
+        :param clip_id: Clip identifier.
+        :param model_name: Filter by model name.
+        :param profile: CDS profile name.
+        """
+        p = load_profile(profile)
+        headers = get_headers(p)
+        params = {}
+        if model_name:
+            params["model_name"] = model_name
+        resp = requests.get(
+            f"{p.api_endpoint}/captions/{clip_id}",
+            params=params,
+            headers=headers,
+            verify=False,
+        )
+        resp.raise_for_status()
+        return PrettyDict(resp.json())
+
+    @staticmethod
+    def stats(profile: str = DEFAULT) -> PrettyDict:
+        """Get caption store statistics.
+
+        :param profile: CDS profile name.
+        """
+        p = load_profile(profile)
+        headers = get_headers(p)
+        resp = requests.get(
+            f"{p.api_endpoint}/captions/stats",
+            headers=headers,
+            verify=False,
+        )
+        resp.raise_for_status()
+        return PrettyDict(resp.json())
+
+
 class Client:
     """Visual indexing and search microservice client.
 
@@ -784,6 +991,11 @@ class Client:
       - ingest embeddings --parquet-dataset S3PATH --collection-id ID --id-cols COLS [other options]
       - ingest files --directory-path PATH --collection-id ID [other options]
       - search --collection-ids ID[,ID...] --text-query TEXT [--top-k K] [--profile PROFILE]
+      - captions upload --parquet-path FILE [--model-name NAME] [--profile PROFILE]
+      - captions bulk-insert --parquet-paths S3PATH [--access-key KEY] [--profile PROFILE]
+      - captions search --query TEXT [--data-sources DS] [--profile PROFILE]
+      - captions get CLIP_ID [--model-name NAME] [--profile PROFILE]
+      - captions stats [--profile PROFILE]
 
     Note: For secrets management, use kubectl to create Kubernetes secrets directly.
 
@@ -797,6 +1009,7 @@ class Client:
         self.collections = Collections()
         self.ingest = Ingest()
         self.search = search
+        self.captions = Captions()
 
     @staticmethod
     def version() -> str:
@@ -813,7 +1026,7 @@ class Client:
 def main() -> None:
     # Enhanced top-level help: if called with no args or explicit help flags, show a concise overview
     import sys
-    
+
     # Handle --version flag
     if any(arg in ("-v", "--version") for arg in sys.argv[1:2]):
         try:
@@ -822,7 +1035,7 @@ def main() -> None:
         except Exception:
             print("CDS CLI version: unknown")
         return
-    
+
     if len(sys.argv) == 1 or any(arg in ("-h", "--help") for arg in sys.argv[1:2]):
         help_text = (
             "Cosmos Dataset Search Client CLI\n\n"
@@ -837,7 +1050,7 @@ def main() -> None:
             "Examples:\n"
             "  CDS_CLI pipelines list --verbose\n"
             "  CDS_CLI collections create --pipeline text --index-type GPU_CAGRA --help\n"
-            "  CDS_CLI search --collection-ids <ID> --text-query \"cats playing\" --top-k 10\n\n"
+            '  CDS_CLI search --collection-ids <ID> --text-query "cats playing" --top-k 10\n\n'
             "----------------------------------------\n"
             "Commands\n"
             "----------------------------------------\n\n"

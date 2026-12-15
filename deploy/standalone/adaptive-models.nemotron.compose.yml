@@ -1,0 +1,17 @@
+# Compose >=2.24.4. Layer after adaptive-models.compose.yml, with
+# --env-file .env.adaptive-nemotron.example after the base model environment.
+# Two evidence GPUs (TP2); target-hardware acceptance is required. See the serving guide.
+services:
+  adaptive-evidence:
+    platform: linux/amd64
+    environment:
+      TENSOR_PARALLEL_SIZE: "2"
+    deploy:
+      resources:
+        reservations:
+          devices: !override
+            - driver: nvidia
+              device_ids:
+                - "${COSMOS_GPU_0:-0}"
+                - "${COSMOS_GPU_1:-1}"
+              capabilities: [gpu]
