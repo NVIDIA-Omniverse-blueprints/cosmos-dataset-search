@@ -1,78 +1,53 @@
 # AWS EKS Deployment Guide
 
+All repository paths in this guide start at the root of the CDS checkout. The [image and Helm guide](build-images.md#chart-paths-and-image-values) maps each customer-built image to its chart directory and values keys.
+
+This page describes the default Milvus deployment. For the single-host LanceDB
+option and its scaling and recovery limits, follow the
+[vector database deployment guide](vector-database-deployment.md).
+
+
 This guide provides complete step-by-step instructions for deploying CDS (Cosmos Dataset Search) on Amazon Elastic Kubernetes Service (EKS).
+
+For CE1, follow the [OSS container setup](ce1-oss-deployment.md) to provision
+and populate a model PVC and configure a verified image before bringup. The
+pinned snapshot is verified before loading. Its custom code may still fetch
+BERT configuration metadata on first startup with an empty cache; validate a
+prepopulated writable cache for deployments without outbound access.
 
 ## Overview
 
-This deployment uses a pre-configured Docker container that includes all necessary tools (AWS CLI, eksctl, kubectl, helm) to deploy CDS on AWS EKS.
+This deployment uses a pre-configured Docker container that includes all necessary tools (AWS CLI, eksctl, kubectl, helm) to deploy CDS on AWS EKS. The following services will be deployed:
 
-The release defaults use the following NGC images. See the [container guide](release-containers.md) for immutable digests and Compose usage.
-
-| Service | Image |
-| --- | --- |
-| CDS API | `nvcr.io/nvidia/blueprint/cosmos-dataset-search:1.2.0` |
-| CE1 OSS | `nvcr.io/nvidia/blueprint/cosmos-embed1-oss:1.2.0` |
-
-The EKS nodes must be able to pull both images. Set `NGC_API_KEY` to a key with access to these NGC containers before running the deployment scripts. The scripts configure the existing `nvcr-io` image pull Secret. GitHub package credentials are not required.
-
-**What gets deployed**:
 - EKS cluster with GPU and CPU node groups
 - S3 bucket for storage
 - Milvus vector database
-- CE1 OSS service for video embeddings
-- Visual search service
+- CE1 OSS PyTorch container for video embeddings
+- C-Radio v4 for image and text embeddings
+- PostgreSQL with pg_textsearch for metadata and captions
+- Qwen3.5-35B-A3B via vLLM for refinement planning and rubric judging
+- CR3 Nano via vLLM for video evidence, captions, query rewriting, and camera advice
+- CPU-only asynchronous refinement worker
+- CDS service
 
-**Total time**: ~30-40 minutes
+**Total deployment time**: Allow approximately 45-60 minutes for a cold deployment because the model caches must be populated.
+
+See the [refinement guide](refinement-guide.md)
+for the pinned model defaults, switching CR3 Nano to Super, and model
+health-check configuration. Model services are named `cosmos-reason` and
+`qwen-refinement`; existing deployments must follow the
+[service-name migration](refinement-guide.md).
 
 ## Prerequisites
 
-### Storage Secret access
-
-Before deploying, set `secretAccess.allowedNames` in `infra/blueprint/bringup/values.yaml` to the Kubernetes Secret names used by your `storage_secrets` requests, for example:
-
-```yaml
-secretAccess:
-  allowedNames: [customer-s3-credentials]
-```
-
-The default empty list grants no Secret API access. The `s3-access-sa` Role permits only `get` on these names in `default`, never namespace-wide `list` or `watch`. Add new or renamed Secrets to this list and apply a Helm upgrade; otherwise requests needing them fail with a Kubernetes 403. Rotating values under an existing name does not require a Role change. IAM access and kubelet-injected `secretKeyRef` environment variables are unchanged. Review other RoleBindings separately: Kubernetes permissions are additive, so this chart cannot revoke grants from other Roles.
-
-CE1 also verifies its mounted model files against the checksum manifest shipped with the application before loading. See the model integrity notes in the [Compose guide](docker-compose-deployment.md#step-5-download-ce1-oss-model-weights); the same check applies to PVC snapshots.
-
-Before exposing this deployment, configure customer-managed authentication, authorization, trusted TLS and allowed browser origins at your gateway. The quickstart does not set a production-specific CORS policy. For private storage, see [ingestion source settings](import-url-security.md).
-
 ### AWS Account Requirements
 
-- **IAM Permissions**: Ability to create EKS, EC2, S3, IAM, VPC, CloudFormation
-- **Service Quotas**: Sufficient quotas for GPU instances (g6.xlarge)
+- **IAM Permissions**: For creating EKS, EC2, S3, IAM, VPC, CloudFormation
+- **Service Quotas**: Sufficient quotas for G6, G6e, and G7e accelerated instances
 
-### Required Credentials
+### Required credentials
 
-1. **NGC API Key**
-   - Get from: https://org.ngc.nvidia.com/setup/api-key
-   - Required for NVIDIA container images
-
-2. **Docker Hub Credentials**
-   - Username and Personal Access Token
-   - Get PAT from: https://app.docker.com/settings/personal-access-tokens
-
-3. **AWS Credentials** (one of):
-   - **Permanent**: `AWS_ACCESS_KEY_ID` (starts with AKIA) + `AWS_SECRET_ACCESS_KEY`
-   - **Temporary**: Above + `AWS_SESSION_TOKEN`
-
-4. **IAM Permissions**: Ability to create and manage:
-  - EKS clusters
-  - EC2 instances (including g6.xlarge GPU instances)
-  - S3 buckets
-  - IAM roles and policies
-  - VPC resources
-  - CloudFormation stacks
-
-5. **Service Quotas**: Ensure you have sufficient quotas for:
-  - EC2 instances (specifically g6.xlarge for GPU nodes)
-  - EBS volumes
-  - Elastic IPs
-  - VPC resources
+Use AWS credentials with the IAM permissions listed above. Temporary credentials also require `AWS_SESSION_TOKEN`. You need push access to your chosen container registry from the build host and pull access from EKS. For a private registry, prepare a pull-only Docker config for the `cds-registry` Secret. Optional providers may require their own download credentials.
 
 ### Local Machine Requirements
 
@@ -82,86 +57,144 @@ Before exposing this deployment, configure customer-managed authentication, auth
 
 ## Deployment Steps
 
-### Step 1: Build Host Setup Container
+### Step 1: Build and publish the service images
 
-Navigate to your CDS repository and build the deployment container:
+Start in the root of your CDS checkout on a Linux x86-64 build host. Follow [Build the CDS images](build-images.md) to fetch the Git LFS files, run `make build-docker`, and tag and push CDS, CE1 OSS, C-Radio v4 and PostgreSQL to a registry that EKS can reach. Verify each pushed reference before continuing. Then build the local deployment shell on the machine where you will run the commands below.
 
 ```bash
-cd /path/to/cds
 make build-host-setup
 ```
 
-**Expected output**: Container builds successfully (~1 minute with caching)
-
 ### Step 2: Configure Environment Variables
 
-Copy the template and fill in your credentials. This template file is an important piece of reference for environment variables required and once we copy to **my-env.sh** in project root, we will refer to it throughout this guide.
+Keep the deployment environment file outside the checkout. From the repository root, create a private copy once and replace its placeholders. Use one literal `NAME=value` per line so both Bash and Docker can read it. Put comments on their own lines.
 
 ```bash
-cp infra/blueprint/host-setup-docker/env_vars_template.sh my-env.sh
-nano my-env.sh  # or use your preferred editor
+export CDS_ENV_FILE="$HOME/.config/cds/my-env.sh"
+mkdir -p "$(dirname "$CDS_ENV_FILE")"
+(umask 077 && cp -n infra/blueprint/host-setup-docker/env_vars_template.sh "$CDS_ENV_FILE")
+nano "$CDS_ENV_FILE"
 ```
 
-**Edit the file** with your actual values:
+Use the repository and tag you actually pushed. For example, images published under `registry.example.com/team/cds` at tag `2.0.0` would use these literal entries. Replace every credential and deployment placeholder before sourcing the file.
 
 ```bash
-# NGC and Docker credentials
-NGC_API_KEY=<your-ngc-api-key>
-DOCKER_USER=<your-dockerhub-username>
-DOCKER_PAT=<your-dockerhub-personal-access-token>
+# Images pushed in Step 1
+VISUAL_SEARCH_IMAGE_REPOSITORY=registry.example.com/team/cds/cosmos-dataset-search
+VISUAL_SEARCH_IMAGE_TAG=2.0.0
+COSMOS_EMBED_OSS_IMAGE_REPOSITORY=registry.example.com/team/cds/cosmos-embed1-oss
+COSMOS_EMBED_OSS_IMAGE_TAG=2.0.0
+METADATA_POSTGRES_IMAGE=registry.example.com/team/cds/cds-postgres:2.0.0
+CRADIO_V4_NIM_IMAGE=registry.example.com/team/cds/cvds-cradio-v4:2.0.0
 
 # Deployment configuration
-CLUSTER_NAME=<your-cluster-name>  # Max 20 characters, alphanumeric and hyphens
-AWS_REGION=us-east-2               # or your preferred region
-S3_BUCKET_NAME=<unique-bucket-name>  # Must be globally unique
+CLUSTER_NAME=<your-cluster-name>
+AWS_REGION=us-east-2
+S3_BUCKET_NAME=<unique-bucket-name>
+
+# Metadata database password. Generate a strong value and retain it for
+# subsequent helm upgrades; k8s_up.sh requires this value.
+METADATA_POSTGRES_PASSWORD=<generate-with-openssl-rand-hex-32>
+
+# Prepared CE1 model PVC and an image available to the cluster
+COSMOS_EMBED_OSS_MODEL_PVC=ce1-oss-model
+
+# Optional asynchronous refinement. Set false to omit the Qwen refinement
+# node group, Qwen model server, and refinement worker.
+REFINEMENT_ENABLED=true
 
 # AWS Credentials
 AWS_ACCESS_KEY_ID=<your-access-key>
 AWS_SECRET_ACCESS_KEY=<your-secret-key>
-AWS_SESSION_TOKEN=  # Leave empty if using permanent credentials
+AWS_SESSION_TOKEN=
 
 # Custom S3 Credentials (For Data Ingestion)
-# You can reference the main credentials above, no need to change unless using different bucket with different credentials
-CUSTOM_AWS_ACCESS_KEY_ID=<>
-CUSTOM_AWS_SECRET_ACCESS_KEY=<>
-CUSTOM_AWS_REGION=<>
-CUSTOM_S3_BUCKET_NAME=<bucket-name>
-CUSTOM_S3_FOLDER=<folder-name-in-bucket>
+# Fill in these optional entries for the custom-video ingestion recipe.
+CUSTOM_AWS_ACCESS_KEY_ID=
+CUSTOM_AWS_SECRET_ACCESS_KEY=
+CUSTOM_AWS_REGION=
+CUSTOM_S3_BUCKET_NAME=
+CUSTOM_S3_FOLDER=
 ```
 
-**Verify configuration**:
+To verify the configuration, use the following command:
+
 ```bash
-set -a && source my-env.sh && set +a
+set -a && source "$CDS_ENV_FILE" && set +a
 echo "Cluster: $CLUSTER_NAME"
 echo "Region: $AWS_REGION"
 ```
 
-> **"Environment variables are the backbone of your deployment. Set them carefully, and your journey will be smooth."**
-
-**Important Note:**
-To properly source the `my-env.sh` file and ensure all environment variables are exported, **always** use the following syntax:
+Generate the metadata-database password before sourcing the file, for example:
 
 ```bash
-set -a && source my-env.sh && set +a
+openssl rand -hex 32
 ```
 
-This practice ensures that every variable in `my-env.sh` is exported into your shell environment and available to all subsequent commands. Omitting `set -a` / `set +a` may lead to subtle bugs where some variables are not exported.
+:::{important}
+Environment variables are the backbone of the deployment. Set them carefully to ensure a successful deployment.
+:::
+
+#### Select Qwen3 caption embeddings
+
+The default caption provider is Nemotron. For Qwen3, set `CAPTION_EMBED_PROVIDER=qwen3` in your private deployment environment file before starting the deployment shell. Bring-up installs the [Qwen caption chart](../../infra/blueprint/bringup/caption-embedding-nim) on the caption GPU node. Its default image and model revision are pinned. Allow access to Docker Hub and Hugging Face for the first start. If mirroring vLLM, set `CAPTION_EMBED_IMAGE` to the mirrored reference. For a private Qwen image mirror, set `CAPTION_EMBED_IMAGE_PULL_SECRET` to a pull secret in the deployment namespace. Check the Deployment with `kubectl -n default rollout status deployment/caption-embedding-nim`. See the [caption provider guide](docker-compose-deployment.md#caption-embedding-provider-and-existing-collections) before reusing an index.
+
+#### Deploying without refinement
+
+Refinement is optional. To deploy the supported lower-cost configuration in
+`us-west-2`, use a new, unique cluster and bucket name and set the following
+values in `my-env.sh` before starting the deployment container:
+
+```bash
+CLUSTER_NAME=cvds-ea-<unique-suffix>
+AWS_REGION=us-west-2
+S3_BUCKET_NAME=<globally-unique-bucket-name>
+REFINEMENT_ENABLED=false
+```
+
+`REFINEMENT_ENABLED=false` omits the Qwen refinement GPU pool, the Qwen model server,
+and the asynchronous refinement worker. Cosmos Reason remains deployed because
+caption generation, query rewriting, and camera-advisor features share it.
+
+The refinement API remains discoverable so clients can determine capability,
+but it fails closed: `GET /api/v1/refinements/health` returns `status:
+"disabled"`, and a `POST /api/v1/collections/<collection>/refinements` returns
+HTTP 503 with the structured error code `REFINEMENT_DISABLED`. Clients should
+hide or disable refinement controls after the health check and present that
+message rather than polling for a job that cannot run.
+
+#### Sourcing the Shell Script
+
+To properly source the `my-env.sh` file and ensure all environment variables are exported, *always* use the following syntax:
+
+```bash
+set -a && source "$CDS_ENV_FILE" && set +a
+```
+
+This practice ensures that every variable in `my-env.sh` is exported into your shell environment and available to all subsequent commands. Omitting `set -a` or `set +a` may lead to subtle bugs where some variables are not exported.
 
 ### Step 3: Start Deployment Container
 
-Run the **cds-deployment** container in detached mode, We will use this deployment container for rest of the guide whenever we reference to **cds-deployment**
+Run the `cds-deployment` container in detached mode. For the rest of the guide, we will use this deployment container whenever we reference `cds-deployment`.
 
 ```bash
 docker run -it -d \
-  --env-file my-env.sh \
-  -v ~/.kube:/root/.kube \
-  -v $(pwd)/infra/blueprint:/workspace/blueprint \
+  --env-file "$CDS_ENV_FILE" \
+  -v "$HOME/.kube:/root/.kube" \
   --name cds-deployment \
-  host-setup:latest \
+  host-setup:2.0.0 \
   /bin/bash
+
+docker exec cds-deployment mkdir -p infra src
+docker cp ./infra/blueprint cds-deployment:/workspace/infra/
+docker cp ./src/cosmos_embed_oss cds-deployment:/workspace/src/
 ```
 
-**Verify AWS credentials work**:
+The shell starts in its own `/workspace` directory. These copies preserve the repository layout the scripts use to locate charts and verify CE1 model files. Recopy the directories when switching releases.
+
+#### Verifying AWS Credentials
+
+To verify the AWS credentials work, use the following command:
 
 ```bash
 docker exec cds-deployment bash -c "aws sts get-caller-identity"
@@ -169,105 +202,124 @@ docker exec cds-deployment bash -c "aws sts get-caller-identity"
 
 You should see your AWS account ID and user ARN.
 
-**Validate configuration**:
+#### Validating the Configuration
+
+To validate the configuration, use the following command:
 
 ```bash
-docker exec cds-deployment bash -c "cd /workspace/blueprint/bringup && ./configuration.sh"
+docker exec cds-deployment ./infra/blueprint/bringup/configuration.sh
 ```
 
-Expected output shows all credentials validated with checkmarks (✓).
+All credentials should be validated with checkmarks (✓).
 
 ### Step 4: Create EKS Cluster
 
 Create the cluster with all node groups:
 
 ```bash
-docker exec cds-deployment bash -c "cd /workspace/blueprint/bringup && ./cluster_up.sh -y"
+docker exec cds-deployment ./infra/blueprint/bringup/cluster_up.sh -y
 ```
 
-**Duration**: 15-20 minutes
-
-**What happens**:
-- Creates VPC and networking resources
-- Provisions 4 node groups via CloudFormation:
-  - 2x g6.xlarge (GPU nodes)
-  - 1x r7i.4xlarge (high-memory for Milvus)
+This process will take approximately 15-20 minutes to complete. The following steps will be performed:
+- Create VPC and networking resources
+- Provision the existing workload-specific node groups via CloudFormation, plus the optional refinement pool when enabled:
+  - 1x `g6.2xlarge` in `cosmos-embed-gpu`
+  - 1x `g6.xlarge` in `cradio-gpu`
+  - 1x `g6e.xlarge` in `caption-embedding-gpu`
+  - 2x `g6.xlarge` in `cvs-gpu` for Milvus
+  - When refinement uses Qwen, 1x `g7e.4xlarge` with one RTX PRO 6000 in `qwen-refinement-pool`
+  - 1x `g6e.4xlarge` with one L40S in `cosmos-reason-pool` for shared CR3 Nano, with an 8K context; retained when refinement is disabled unless `COSMOS_REASON_ENABLED=false`
   - 5x m6i.2xlarge (general compute)
   - 1x c6i.2xlarge (optimized compute)
-- Configures high-performance GP3 storage class
-- Installs EBS CSI driver
-- Installs NVIDIA device plugin
+- Configure high-performance GP3 storage class
+- Install EBS CSI driver
+- Install NVIDIA device plugin
 
-**Verify nodes are ready**:
+For local bring-up, if RTX PRO 6000 capacity is unavailable, select
+`REFINEMENT_LLM_VARIANT=cr3-nano` before provisioning to omit the Qwen pool and
+use Nano for all refinement roles. See the
+[Nano fallback instructions](refinement-guide.md)
+for the corresponding Kubernetes setting and retry behavior.
+
+#### Verifying the Nodes are Ready
+
+To verify the nodes are ready, use the following command:
 
 ```bash
 docker exec cds-deployment bash -c "kubectl get nodes"
 ```
 
-All 9 nodes should show "Ready" status.
+All provisioned nodes should show "Ready" status. Dedicated GPU node groups
+are selected by workload-specific labels; tainted groups require matching
+tolerations.
 
-**Troubleshooting**:
-- If "Cluster already exists": Script skips creation and uses existing cluster
-- If CloudFormation errors: Check AWS console for details
-- If quota errors: Request service quota increases
+#### Troubleshooting
 
-### Step 5: Set Up S3 Bucket and Permissions
+Here are solutions to common issues you may encounter when creating the EKS cluster:
 
-Create S3 bucket and configure IAM:
+- "Cluster already exists" messages: The script will skip the creation steps and use the existing cluster.
+- CloudFormation errors: Check the AWS console for details.
+- Quota errors: Request service quota increases from AWS.
+
+### Step 5: Set up S3 Bucket and Permissions
+
+Create the S3 bucket and configure the IAM policy:
 
 ```bash
-docker exec cds-deployment bash -c "cd /workspace/blueprint/bringup && ./s3_up.sh -y"
+docker exec cds-deployment ./infra/blueprint/bringup/s3_up.sh -y
 ```
 
-**Duration**: 2-3 minutes
+This process will take approximately 2-3 minutes to complete. The following steps will be performed:
+- Create the S3 bucket in your region.
+- Set up the OIDC provider for EKS.
+- Create the IAM policy for S3 access.
+- Create the Kubernetes service account with IAM role.
 
-**What happens**:
-- Creates S3 bucket in your region
-- Sets up OIDC provider for EKS
-- Creates IAM policy for S3 access
-- Creates Kubernetes service account with IAM role
-
-**Verify**:
+To verify the S3 bucket and permissions are set up correctly, use the following command:
 
 ```bash
 docker exec cds-deployment bash -c "kubectl describe serviceaccount s3-access-sa"
 ```
 
-Should show IAM role ARN annotation.
+The output should show the IAM role ARN annotation.
 
 ### Step 6: Deploy Kubernetes Services
 
-Provision the pinned CE1 model PVC before starting the service. Run this from your host; the variables are passed explicitly to this container command:
+The standard Blueprint uses the `default` namespace. Check the target cluster, create its private-registry pull secret, and seed the model PVC before running the Helm bring-up. On the host, set `PULL_CONFIG` to your pull-only Docker config file. Skip the secret creation command if cluster nodes already have pull access.
 
 ```bash
-docker exec \
-  -e COSMOS_EMBED_OSS_MODEL_PVC=ce1-oss-model \
-  -e COSMOS_EMBED_OSS_MODEL_HF_REVISION=787e0b996f5260a71ad474a283c90539a2e12986 \
-  -e COSMOS_EMBED_OSS_IMAGE_REPOSITORY=nvcr.io/nvidia/blueprint/cosmos-embed1-oss \
-  -e COSMOS_EMBED_OSS_IMAGE_TAG=1.2.0 \
-  cds-deployment bash -c \
-  'cd /workspace/blueprint/bringup && ./seed_ce1_oss_model.sh && ./k8s_up.sh -y'
+docker exec cds-deployment kubectl config current-context
+docker exec -i cds-deployment kubectl -n default create secret generic cds-registry \
+  --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson=/dev/stdin \
+  --dry-run=client -o yaml < "${PULL_CONFIG:?Set PULL_CONFIG to your pull-only Docker config}" | \
+  docker exec -i cds-deployment kubectl apply -f -
 ```
 
-The seed step requires outbound access to Hugging Face and an `HF_TOKEN` if the model requires authentication. For offline installations, provision the same checksum-verified snapshot into the PVC using your own storage process. The CE1 service mounts the snapshot read-only and does not download model weights at runtime by default.
-
-For later deployments after the PVC is seeded, pass its name again. Exports in an earlier `docker exec` shell do not persist into a new one:
+Seed the CE1 PVC if it does not already contain the release snapshot. The seeder verifies the revision and file checksums against the manifest in the checkout.
 
 ```bash
-docker exec -e COSMOS_EMBED_OSS_MODEL_PVC=ce1-oss-model \
-  cds-deployment bash -c "cd /workspace/blueprint/bringup && ./k8s_up.sh -y"
+CE1_REVISION=$(python3 -c 'import json; print(json.load(open("src/cosmos_embed_oss/model_manifest.json"))["revision"])')
+docker exec -e COSMOS_EMBED_OSS_MODEL_HF_REVISION="$CE1_REVISION" cds-deployment \
+  ./infra/blueprint/bringup/seed_ce1_oss_model.sh
 ```
 
-**Duration**: 30-40 minutes total
+Install the stack using the images configured in Step 2. The script invokes Helm for the local charts. When updating a running deployment, re-create the deployment shell with the updated environment file first so it sees the new image references.
 
-**What gets deployed**:
-- Kubernetes secrets for image pulling
-- CE1 OSS service (GPU-accelerated embedding service)
+```bash
+docker exec cds-deployment ./infra/blueprint/bringup/k8s_up.sh -y
+```
+
+This process will take approximately 30-40 minutes to complete. The following services will be deployed:
+- Application secrets and service configuration
+- CE1 OSS PyTorch and C-Radio v4 embedding services
+- PostgreSQL metadata database
+- Qwen3.5-35B-A3B model server (when refinement is enabled)
+- Shared CR3 Nano model server
 - Milvus vector database (15 pods)
-- Visual Search API service
+- CDS API service and refinement worker
 - Nginx ingress controller with TLS
 
-**Monitor progress** (in another terminal):
+To monitor the progress, use the following command in another terminal:
 
 ```bash
 # Watch pods come up
@@ -275,46 +327,95 @@ docker exec cds-deployment bash -c "kubectl get pods -w"
 
 # Check specific service
 docker exec cds-deployment bash -c "kubectl get pods -l app.kubernetes.io/name=cosmos-embed"
+
+# Check refinement services
+docker exec cds-deployment bash -c "kubectl get deployments qwen-refinement cosmos-reason refinement-worker"
 ```
 
 **Key stages**:
 1. Milvus components start (~5 min)
-2. Visual Search starts (~2-3 min)
-3. CE1 validates and loads the pre-provisioned model snapshot on the GPU
-4. Ingress controller creates AWS load balancer (~2-3 min)
+2. CDS API starts (~2-3 min)
+3. Model services load their prepared snapshots and caches
+4. The refinement worker starts after both private model endpoints are reachable
+5. Ingress controller creates AWS load balancer (~2-3 min)
 
-**Verify all pods are ready**:
+#### Verifying All Pods are Ready
+
+To verify all pods are ready, use the following command:
 
 ```bash
 docker exec cds-deployment bash -c "kubectl get pods"
 ```
 
-All pods should show "Running" with "1/1" or "2/2" ready.
+Check the four core Deployments and their configured images against the references you pushed. Completed initialization jobs can appear alongside the running services.
 
-**Common issues**:
+```bash
+(
+set -e
+for name in visual-search cosmos-embed cradio-v4-nim metadata-db; do
+    docker exec cds-deployment kubectl -n default rollout status "deployment/$name" --timeout=45m
+    docker exec cds-deployment kubectl -n default get deployment "$name" \
+        -o 'jsonpath={.metadata.name}{" "}{.spec.template.spec.containers[*].image}{"\n"}'
+done
+)
+```
 
-- **Cosmos-embed ContainerCreating for >5 minutes**: Check image pulling, PVC binding and GPU scheduling before inspecting model-load logs
-- **Milvus-querynode pod pending**: Check if scheduled on r7i.4xlarge node
-- **Image pull errors**: Verify that both NGC `1.2.0` tags are published and that the key in the `nvcr-io` image pull Secret can access them.
+#### Refinement access to external media
+
+Refinement reads the videos returned by search through a separate worker. The
+worker uses a fail-closed S3 prefix allowlist, so a collection can be ingested
+from an approved external location while refinement still requires that location
+to be explicitly permitted.
+
+Before running `k8s_up.sh`, set `REFINEMENT_MEDIA_S3_ALLOWLIST` to a
+comma-separated list of the exact S3 prefixes that refinement may read. Keep
+each entry as narrow as practical and include a trailing slash:
+
+```bash
+export REFINEMENT_MEDIA_S3_ALLOWLIST='s3://<deployment-storage-prefix>/,s3://<approved-external-bucket>/<approved-prefix>/'
+export REFINEMENT_MEDIA_CREDENTIALS_ALLOWLIST='s3-access-sa,<customer-s3-secret-name>'
+```
+
+When this variable is not set, the deployment permits only its bootstrap
+storage prefix and the `s3-access-sa` Secret. Every collection's
+`storage-secrets` tag must also appear in
+`REFINEMENT_MEDIA_CREDENTIALS_ALLOWLIST`; this both adds the worker RBAC
+permission to read that Kubernetes Secret and permits it at runtime. The
+credentials in that Secret must have read permission for the approved prefix.
+Do not grant a wildcard bucket policy or broad Kubernetes Secret access merely
+to support refinement.
+
+After deploying, submit one small refinement request and confirm that the
+result contains scored candidates and a refined order. A result containing
+`REFINEMENT_MEDIA_LOCATION_NOT_ALLOWED`, failed candidates, or an unchanged
+coarse order indicates that the S3 prefix or credential-source policy still
+needs adjustment.
+
+#### Troubleshooting
+
+Here are solutions to common issues you may encounter when deploying CDS services:
+
+- **CE1 pod is pending or not ready**: Check its events, the model PVC, image access, GPU node and model cache as described in the [CE1 setup](ce1-oss-deployment.md) and [Kubernetes troubleshooting guide](troubleshooting-kubernetes.md).
+- **Milvus-querynode pod pending**: Check if scheduled on r7i.4xlarge node.
+- **Image pull errors**: Verify the pushed image reference and the `cds-registry` pull secret in the workload namespace.
 
 ### Step 7: Get Deployment URLs
 
-Get your ingress URL:
+Get your ingress URL as follows:
 
 ```bash
 docker exec cds-deployment bash -c "kubectl get ingress simple-ingress -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'"
 ```
 
-**Access your deployment**:
-- API: `https://<hostname>/api`
+The CDS API is available at `https://<hostname>/api`.
 
-**Test the API**:
+To test the API, use the following commands:
 ```bash
 # Get hostname
 HOSTNAME=$(docker exec cds-deployment bash -c "kubectl get ingress simple-ingress -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'")
 
 # Test health endpoint
-curl -k https://$HOSTNAME/api/health
+curl -k https://$HOSTNAME/api/v1/health
 
 # Test pipelines endpoint
 curl -k https://$HOSTNAME/api/v1/pipelines
@@ -322,30 +423,24 @@ curl -k https://$HOSTNAME/api/v1/pipelines
 
 ### Step 8: Install and Configure CDS CLI on Your Local Machine
 
-Install and configure the CDS CLI on your local machine:
+Use the following commands to install and configure the CDS CLI on your local machine:
 
 ```bash
-# Navigate to CDS repository on your local machine
-cd /path/to/cds
-
-# Run the client setup script from bringup directory
-cd infra/blueprint/bringup
-bash client_up.sh -y
+# From the root of your local checkout
+bash infra/blueprint/bringup/client_up.sh -y
 ```
 
-**Duration**: 2-3 minutes
+This process will take approximately 2-3 minutes to complete. The following steps will be performed:
+- Install CDS CLI from packaged source.
+- Create Python virtual environment with dependencies.
+- Automatically configure CLI with your deployment's API endpoint.
+- Validate deployment by listing pipelines.
 
-**What happens**:
-- Installs CDS CLI from packaged source
-- Creates Python virtual environment with dependencies
-- Automatically configures CLI with your deployment's API endpoint
-- Validates deployment by listing pipelines
-
-**Expected output**:
+The following is the  expected output:
 ```
 Installing CDS CLI from source...
 CDS CLI installed successfully!
-CDS CLI version 1.2.0
+CDS CLI version 0.6.0
 Configuring CDS CLI...
 Pipelines:
 {
@@ -360,11 +455,13 @@ Pipelines:
 CDS blueprint running at <cluster-name>. Installation complete.
 ```
 
-**Verify CLI works**:
+#### Verifying the CLI works
+
+To verify the CLI works, use the following commands:
 
 ```bash
 # Activate the virtual environment
-source /path/to/cds/.venv/bin/activate
+source .venv/bin/activate
 
 # List pipelines
 cds pipelines list
@@ -373,7 +470,7 @@ cds pipelines list
 cds collections list
 ```
 
-**If you see duplicate section error**:
+If you see duplicate section error, edit the config file as follows:
 
 ```bash
 # Edit the config file if you have duplicates in [default] profile
@@ -384,28 +481,25 @@ nano ~/.config/cds/config # or on your preferred editor
 
 ## Data Ingestion
 
-After deployment, you can ingest videos into CDS. This guide shows how to ingest the MSR-VTT sample dataset.
+After deployment, you can ingest videos into CDS. This section describes how to ingest the MSR-VTT sample dataset.
 
 ### Setup: Source Environment Variables
 
 Before starting data ingestion, source your environment variables once:
 
 ```bash
-# Navigate to CDS repository
-cd /path/to/cds
-
 # Source environment variables (sets all AWS credentials and S3 bucket info)
-set -a && source my-env.sh && set +a
+set -a && source "$CDS_ENV_FILE" && set +a
 
 # Activate virtual environment
 source .venv/bin/activate
 ```
 
-**This makes all variables available** for the remaining steps (AWS credentials, S3 bucket, CUSTOM_* variables).
+This makes all variables available for the remaining steps (AWS credentials, S3 bucket, `CUSTOM_*` variables).
 
-### Step 1: Prepare Dataset
+### Step 1: Prepare the Dataset
 
-Download and prepare the MSR-VTT dataset using the provided configuration. Using the sample config in scripts has **max_records** of 100. So 100 videos will be downloaded.
+Download and prepare the MSR-VTT dataset using the provided configuration. The sample config in scripts has `max_records` set to 100, so 100 videos will be downloaded. 
 
 ```bash
 # Download and prepare videos
@@ -429,20 +523,24 @@ copy_videos_to: ~/datasets/msrvtt/videos
 
 **Duration**: 5-10 minutes (downloads ~22MB of videos)
 
-**What happens**:
-- Downloads MSRVTT_Videos.zip from HuggingFace
-- Extracts videos to /tmp/msr_vtt_videos
-- Copies 100 videos to ~/datasets/msrvtt/videos/
+The following steps will be performed:
+- Download `MSRVTT_Videos.zip` from HuggingFace
+- Extract videos to `/tmp/msr_vtt_videos`
+- Copy 100 videos to `~/datasets/msrvtt/videos/`
 
-**Note**: The `prepare-dataset` script only supports HuggingFace datasets that provide videos as a downloadable ZIP file. For datasets without ZIPs, you'll need to download videos separately or provide them locally.
+:::{note}
+The `prepare-dataset` script only supports HuggingFace datasets that provide videos as a downloadable ZIP file. For datasets without ZIPs, you'll need to download videos separately or provide them locally.
+:::
 
 ### Step 2: Upload Videos to S3
 
-This step configures an AWS profile using CUSTOM_* credentials and uploads videos to the S3 bucket.
+This step configures an AWS profile using `CUSTOM_*` credentials and uploads videos to the S3 bucket.
 
-**IMPORTANT - You MUST configure CUSTOM_* variables in `my-env.sh`:**
+:::{important}
+You MUST configure `CUSTOM_*` variables in `my-env.sh`:
+:::
 
-**Scenario 1: Same bucket as deployment** (most common):
+**Scenario 1**: Same bucket as deployment (most common):
 ```bash
 # In my-env.sh, set CUSTOM_* to reference main credentials:
 CUSTOM_AWS_ACCESS_KEY_ID=... # Same as AWS_ACCESS_KEY_ID
@@ -452,7 +550,7 @@ CUSTOM_S3_BUCKET_NAME=...  # Same bucket configured
 CUSTOM_S3_FOLDER=msrvtt-videos  # Folder where you uploaded videos
 ```
 
-**Scenario 2: Different dataset bucket with different credentials**:
+**Scenario 2**: Different dataset bucket with different credentials:
 ```bash
 # In my-env.sh, set CUSTOM_* to different values:
 CUSTOM_AWS_ACCESS_KEY_ID=AKIA...  # Different AWS key
@@ -462,17 +560,20 @@ CUSTOM_S3_BUCKET_NAME=my-other-bucket  # Different bucket
 CUSTOM_S3_FOLDER=videos  # Folder in that bucket
 ```
 
-**After configuring CUSTOM_* variables, re-source the environment**
+#### Re-source the Environment
+
+After configuring `CUSTOM_*` variables, re-source the environment as follows:
 
 ```bash
-set -a && source my-env.sh && set +a
+set -a && source "$CDS_ENV_FILE" && set +a
 source .venv/bin/activate
 ```
-**Prerequisite: Install and Configure AWS CLI**
+
+#### Install and Configure the AWS CLI
 
 Make sure you have the AWS CLI installed on your machine. If not, install it by following [AWS CLI installation guide](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html).
 
-Verify your installation:
+To verify your installation, use the following command:
 
 ```bash
 aws --version
@@ -480,17 +581,21 @@ aws --version
 
 The following steps *require* that your `aws` CLI is available and on your PATH.
 
-**AWS CLI Credentials:**
-The profile you create below using `aws configure set ... --profile ...` works locally and does not touch your default AWS credentials. If you have not previously used the AWS CLI, you may need to run:
+#### Configure AWS CLI Credentials
+
+The profile you create below using `aws configure set ... --profile ...` works locally and does not touch your default AWS credentials. If you have not previously used the AWS CLI, you may need to run the following to set up your default credentials:
 
 ```bash
 aws configure
 ```
 
-...to set up your default credentials, or proceed directly with the per-profile configuration shown below. All `aws` commands that follow use the profile **derived from your CUSTOM_* variables**.
+:::{note}
+All `aws` commands that follow use the profile derived from your `CUSTOM_*` variables.
+:::
 
+#### Configure AWS Profile for S3 Access
 
-**Configure AWS profile for S3 access** (using CUSTOM_* variables):
+Use the following commands to configure the AWS profile for S3 access:
 
 ```bash
 # Create AWS profile for the S3 bucket
@@ -501,16 +606,20 @@ aws configure set aws_secret_access_key "${CUSTOM_AWS_SECRET_ACCESS_KEY}" --prof
 aws configure set region "${CUSTOM_AWS_REGION}" --profile "${PROFILE_NAME}"
 ```
 
-**Verify the S3 bucket exists**:
+#### Verify the S3 Bucket
+
+To verify the S3 bucket exists, use the following command:
 
 ```bash
 # Check if bucket exists
 aws s3 ls s3://$CUSTOM_S3_BUCKET_NAME/$CUSTOM_S3_FOLDER --profile $PROFILE_NAME
 ```
 
-**Note:If bucket doesn't exist, create it and set the environment variables for bucket**
+If bucket doesn't exist, create it and set the environment variables for bucket.
 
-**Upload videos to S3**:
+#### Upload Videos
+
+To upload videos to S3, use the following command:
 
 ```bash
 # Upload videos to the bucket - Adjust where the videos are saved
@@ -525,53 +634,50 @@ aws s3 ls s3://$CUSTOM_S3_BUCKET_NAME/$CUSTOM_S3_FOLDER/ --profile $PROFILE_NAME
 
 ### Step 3: Ingest Videos into CDS
 
-The `ingest_custom_videos.sh` script **requires CUSTOM_*** variables to be set. These variables specify which S3 bucket has the videos to ingest.
+The `ingest_custom_videos.sh` script requires `CUSTOM_*` variables to be set. These variables specify which S3 bucket has the videos to ingest.
 
-**Run ingestion**:
+To run ingestion, use the following commands:
 
 ```bash
 cd infra/blueprint
 bash ingest_custom_videos.sh
 ```
 
-**What the script does with CUSTOM_* variables:**
-- Creates AWS profile using CUSTOM_AWS_ACCESS_KEY_ID and CUSTOM_AWS_SECRET_ACCESS_KEY
-- Verifies and creates Kubernetes secret with these credentials
-- Uses CUSTOM_S3_BUCKET_NAME and CUSTOM_S3_FOLDER to locate videos
-- Ingests from s3://CUSTOM_S3_BUCKET_NAME/CUSTOM_S3_FOLDER/
+The following steps will be performed using `CUSTOM_*` variables:
+- Create AWS profile using `CUSTOM_AWS_ACCESS_KEY_ID` and `CUSTOM_AWS_SECRET_ACCESS_KEY`
+- Verify and create a Kubernetes secret with these credentials.
+- Use `CUSTOM_S3_BUCKET_NAME` and `CUSTOM_S3_FOLDER` to locate videos
+- Ingest from `s3://CUSTOM_S3_BUCKET_NAME/CUSTOM_S3_FOLDER/`
 
 **Duration**: 2-5 minutes for 5 videos (default limit)
 
-**What happens**:
-- Creates AWS profile for S3 access
-- Gets deployment URL from ingress
-- Creates Kubernetes secret with S3 credentials
-- Creates collection with storage configuration
-- Ingests videos from S3 into CDS
-
-**Expected output**:
-```
+The following is the expected output:
+```bash
 Status code 200: 5/5 100%
 Processed 5 files successfully
 ```
 
 ### Step 4: Verify Ingestion
 
+To verify ingestion, use the following commands:
+
 ```bash
 # List collections
 cds collections list
 ```
 
-### Ingest Your Own Videos
+### Step 5: Ingest your Videos
 
-To ingest your own videos:
+Follow these steps to ingest your own videos:
 
-1. **Upload videos to S3**:
+1. Upload your videos to S3:
+
    ```bash
-   aws s3 cp /path/to/your/videos/ s3://$CUSTOM_S3_BUCKET_NAME/CUSTOM_S3_FOLDER/ --recursive
+   aws s3 cp /path/to/your/videos/ s3://$CUSTOM_S3_BUCKET_NAME/$CUSTOM_S3_FOLDER/ --recursive
    ```
 
-2. **Update folder name** in `my-env.sh`:
+2. Update the folder name in `my-env.sh`:
+
    ```bash
       # Edit my-env.sh and change:
       CUSTOM_AWS_ACCESS_KEY_ID=<>
@@ -581,18 +687,19 @@ To ingest your own videos:
       CUSTOM_S3_FOLDER=my-videos
 
       # Then re-source:
-      set -a && source my-env.sh && set +a
+      set -a && source "$CDS_ENV_FILE" && set +a
    ```
 
-3. **Run ingestion**:
+3. Run ingestion using the `ingest_custom_videos.sh` script:
+
    ```bash
       cd infra/blueprint
       bash ingest_custom_videos.sh
    ```
 
-**Note**: The `ingest_custom_videos.sh` script creates a collection with proper S3 storage configuration, creates Kubernetes secrets for S3 access, and then ingests the videos. This is the recommended workflow for AWS EKS deployments.
-
-Before using that script, include its generated Secret name, `${CUSTOM_S3_BUCKET_NAME}-secrets-videos`, in `secretAccess.allowedNames` and apply the visual-search Helm values. Creating a Secret does not grant the application permission to read it.
+:::{note}
+The `ingest_custom_videos.sh` script creates a collection with proper S3 storage configuration, creates Kubernetes secrets for S3 access, and then ingests the videos. This is the recommended workflow for AWS EKS deployments.
+:::
 
 ## Advanced Options and Configurations
 
@@ -611,15 +718,11 @@ docker exec cds-deployment kubectl create secret generic my-s3-creds \
 
 #### List Secrets
 
-This is an operator command using the deployment administrator's credentials. The CDS service account intentionally cannot list Secrets.
-
 ```bash
 docker exec cds-deployment kubectl get secrets
 ```
 
-#### Use Secret in Collection
-
-Add `my-s3-creds` to `secretAccess.allowedNames` and apply the visual-search Helm values first. Only the named `get` permission is needed; do not restore namespace-wide `list` or `watch` access.
+#### Use the Secret in a Collection
 
 When creating a collection that references videos in S3, specify the secret in the collection configuration:
 
@@ -633,7 +736,7 @@ tags:
 ")
 ```
 
-For more details on using secrets with collections, see the [CLI User Guide](cli-user-guide.md#managing-secrets).
+For more details on using secrets with collections, refer to the [CLI User Guide](cli-user-guide.md#managing-secrets).
 
 ## Monitoring and Debugging
 
@@ -646,10 +749,10 @@ docker exec cds-deployment bash -c "kubectl get pods"
 ### View Logs
 
 ```bash
-# Visual search logs
+# CDS logs
 docker exec cds-deployment bash -c "kubectl logs deployment/visual-search --tail=100"
 
-# Cosmos-embed logs
+# CE1 OSS service logs
 docker exec cds-deployment bash -c "kubectl logs deployment/cosmos-embed --tail=100"
 
 # Milvus query node logs
@@ -673,32 +776,32 @@ docker exec cds-deployment bash -c "kubectl get pv,pvc"
 
 ### Pods Not Starting
 
-**Check pod details**:
+To check pod details, use the following command:
+
 ```bash
 docker exec cds-deployment bash -c "kubectl describe pod <pod-name>"
 ```
 
-**Common causes**:
-- Insufficient resources: Check node capacity
-- Image pull errors: Verify NGC_API_KEY
-- Volume mounting issues: Check PVC status
+The following are common causes of pods not starting:
 
-### Cosmos-embed Issues
+- Insufficient resources: Check node capacity.
+- Image pull errors: Compare the Pod image with the pushed registry reference and check the namespace pull credentials.
+- Volume mounting issues: Check PVC status.
 
-**If pod is pending**:
+### CE1 OSS Service Issues
+
+Check the pod and its assigned GPU node:
+
 ```bash
 docker exec cds-deployment bash -c "kubectl describe pod -l app.kubernetes.io/name=cosmos-embed"
+docker exec cds-deployment bash -c "kubectl get nodes -l role=cosmos-embed-gpu"
+docker exec cds-deployment bash -c "kubectl logs -l app.kubernetes.io/name=cosmos-embed --tail=100"
 ```
 
-Check for:
-- GPU nodes available: `kubectl get nodes -l role=cvs-gpu`
-- GPU resources: One GPU per pod required
-- Proper scheduling: Should be on cvs-gpu labeled nodes
-
-**If the pod stays in `ContainerCreating`**:
-- Inspect pod events for image-pull, volume-mount or scheduling errors.
-- Confirm `ce1-oss-model` is Bound and the seed job completed successfully.
-- Model downloads occur in the seed step, not in the default CE1 runtime. Once the container starts, check its logs for snapshot verification or GPU initialization errors.
+Check image access, model PVC binding, the verified snapshot and writable cache.
+The default chart does not download model weights at runtime. See the
+[CE1 setup](ce1-oss-deployment.md) and
+[Kubernetes troubleshooting guide](troubleshooting-kubernetes.md).
 
 ### Ingress Not Accessible
 
@@ -712,7 +815,9 @@ docker exec cds-deployment bash -c "kubectl get ingress simple-ingress"
 docker exec cds-deployment bash -c "kubectl get svc -n ingress-nginx"
 ```
 
-**Note**: AWS ALB takes 2-3 minutes to become accessible after creation.
+:::{note}
+AWS ALB takes 2-3 minutes to become accessible after creation.
+:::
 
 ### Service Health Checks
 
@@ -721,22 +826,22 @@ docker exec cds-deployment bash -c "kubectl get svc -n ingress-nginx"
 docker exec cds-deployment bash -c "kubectl get ingress simple-ingress -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'"
 
 # Test API (replace <hostname> with actual hostname)
-curl -k https://<hostname>/api/health
+curl -k https://<hostname>/api/v1/health
 ```
 
 ## Cleanup
 
 ### Complete Removal
 
-When you're done, delete all resources:
+When you're done, use the following command to delete all resources:
 
 ```bash
-docker exec cds-deployment bash -c "cd /workspace/blueprint/teardown && ./shutdown_sequence.sh -y"
+docker exec cds-deployment ./infra/blueprint/teardown/shutdown_sequence.sh -y
 ```
 
 **Duration**: 10-15 minutes
 
-**What gets deleted**:
+The following resources will be deleted:
 - All Kubernetes resources
 - EKS cluster and node groups
 - S3 bucket (optional - you'll be prompted)
@@ -744,6 +849,8 @@ docker exec cds-deployment bash -c "cd /workspace/blueprint/teardown && ./shutdo
 - CloudFormation stacks
 
 ### Verify Cleanup
+
+To verify the cleanup, use the following command:
 
 ```bash
 # Check cluster is gone
@@ -770,32 +877,28 @@ docker exec cds-deployment bash -c "kubectl logs <pod-name> --tail=100"
 
 # Describe problematic pod
 docker exec cds-deployment bash -c "kubectl describe pod <pod-name>"
-
 ```
 
 ### Deployment Checklist
 
 - [ ] AWS account with required permissions
-- [ ] NGC API key obtained
-- [ ] Docker Hub credentials ready
+- [ ] Four service images built, pushed and verified in a registry accessible to EKS
+- [ ] Pull credentials prepared for private images
 - [ ] Docker installed and running
 - [ ] Host-setup container built (`make build-host-setup`)
-- [ ] Environment variables configured in my-env.sh
+- [ ] Environment variables configured in `my-env.sh`
 - [ ] Deployment container started
 - [ ] AWS credentials validated
 - [ ] EKS cluster created (`cluster_up.sh -y`)
 - [ ] S3 bucket configured (`s3_up.sh -y`)
+- [ ] Registry pull access verified in the deployment namespace
+- [ ] CE1 PVC populated with the verified model snapshot
 - [ ] Kubernetes services deployed (`k8s_up.sh -y`)
-- [ ] All 17 pods in Running status
+- [ ] Required pods are ready
 - [ ] Deployment URLs obtained
 - [ ] CDS CLI installed on local machine
 - [ ] CLI configured and tested
 
-## Summary
+## Next Steps
 
-**Total deployment time**: ~30-40 minutes
-**Total pods deployed**: 17
-
-**Next steps**: Install CDS CLI locally, configure with your API endpoint, and start ingesting videos.
-
-For troubleshooting, check pod logs and events using the commands in the Quick Reference section above.
+Next steps include installing the CDS CLI locally, configuring your API endpoint, and starting ingesting videos.

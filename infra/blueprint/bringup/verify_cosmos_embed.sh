@@ -18,15 +18,15 @@ echo "=== Verifying Cosmos-Embed Deployment ==="
 
 # Check if cosmos-embed pod is running
 echo "1. Checking pod status..."
-kubectl get pods -l app.kubernetes.io/name=cosmos-embed
+kubectl get pods -l app.kubernetes.io/name=nvidia-nim-cosmos-embed
 
 # Wait for pod to be ready if not already
 echo "2. Waiting for cosmos-embed to be ready..."
-kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=cosmos-embed --timeout=600s
+kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=nvidia-nim-cosmos-embed --timeout=600s
 
 # Get service information
 echo "3. Getting service information..."
-COSMOS_SERVICE=$(kubectl get service -l app.kubernetes.io/name=cosmos-embed -o jsonpath='{.items[0].metadata.name}')
+COSMOS_SERVICE=$(kubectl get service -l app.kubernetes.io/name=nvidia-nim-cosmos-embed -o jsonpath='{.items[0].metadata.name}')
 echo "Service name: $COSMOS_SERVICE"
 
 # Test health endpoint using port-forward

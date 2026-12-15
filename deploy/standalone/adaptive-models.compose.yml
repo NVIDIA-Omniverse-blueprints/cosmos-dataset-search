@@ -1,0 +1,159 @@
+# Optional upstream vLLM: Nano/Super/Nemotron + Qwen3.5/Qwen3.8 via independent overlays.
+# Base: Nano + Qwen3.5, BF16/TP1. Generation remains separate.
+# Combine with adaptive-api.compose.yml using --env-file .env.adaptive-models.
+x-model-environment: &model-environment
+  ADAPTIVE_THINKING_BACKEND: vllm
+  ADAPTIVE_NATIVE_THINKING_BUDGET_ENABLED: "true"
+  ADAPTIVE_VISUAL_THINKING_TOKENS: ${ADAPTIVE_VISUAL_THINKING_TOKENS:-4096}
+  ADAPTIVE_PLANNER_REASONING_MODE: ${ADAPTIVE_PLANNER_REASONING_MODE:-auto}
+  ADAPTIVE_RERANKER_REASONING_MODE: ${ADAPTIVE_RERANKER_REASONING_MODE:-auto}
+  ADAPTIVE_JUDGE_REASONING_MODE: ${ADAPTIVE_JUDGE_REASONING_MODE:-auto}
+  ADAPTIVE_VISUAL_REASONING_MODE: ${ADAPTIVE_VISUAL_REASONING_MODE:-auto}
+  REFINEMENT_PLANNER_BASE_URL: http://adaptive-text:8000/v1
+  REFINEMENT_PLANNER_MODEL: ${QWEN_MODEL:?Set the served model ID}
+  REFINEMENT_PLANNER_REVISION: ${QWEN_REVISION:?Set the checkpoint revision}
+  REFINEMENT_PLANNER_API_KEY: not-used
+  REFINEMENT_JUDGE_BASE_URL: http://adaptive-text:8000/v1
+  REFINEMENT_JUDGE_MODEL: ${QWEN_MODEL:?Set the served model ID}
+  REFINEMENT_JUDGE_REVISION: ${QWEN_REVISION:?Set the checkpoint revision}
+  REFINEMENT_JUDGE_API_KEY: not-used
+  ADAPTIVE_JUDGE_BASE_URL: http://adaptive-text:8000/v1
+  ADAPTIVE_JUDGE_MODEL: ${QWEN_MODEL:?Set the served model ID}
+  ADAPTIVE_JUDGE_API_KEY: not-used
+  REFINEMENT_VLM_BASE_URL: http://adaptive-evidence:8000/v1
+  REFINEMENT_VLM_MODEL: ${COSMOS_MODEL:?Set the served model ID}
+  REFINEMENT_VLM_REVISION: ${COSMOS_REVISION:?Set the checkpoint revision}
+  REFINEMENT_VLM_API_KEY: not-used
+services:
+  adaptive-api:
+    environment: *model-environment
+  adaptive-worker:
+    environment: *model-environment
+    depends_on:
+      adaptive-evidence:
+        condition: service_healthy
+      adaptive-text:
+        condition: service_healthy
+  adaptive-model-state-init:
+    image: ${QWEN_IMAGE:?Set the upstream vLLM image digest}
+    user: "0:0"
+    entrypoint: ["python3", "-c"]
+    environment:
+      MODEL_UID: ${MODEL_UID:-1000}
+      MODEL_GID: ${MODEL_GID:-1000}
+    command: ["import os; [os.chown(p,int(os.environ['MODEL_UID']),int(os.environ['MODEL_GID'])) for p in ('/cache/evidence','/cache/text')]"]
+    volumes:
+      - evidence-cache:/cache/evidence
+      - text-cache:/cache/text
+  adaptive-evidence:
+    image: ${COSMOS_IMAGE:?Set the upstream vLLM image digest}
+    user: "${MODEL_UID:-1000}:${MODEL_GID:-1000}"
+    entrypoint: ["python3", "/run/config/serve-model.py"]
+    environment:
+      MODEL_ROLE: evidence
+      MODEL_REASONING_MODE: ${ADAPTIVE_VISUAL_REASONING_MODE:-auto}
+      MODEL_REPOSITORY: ${COSMOS_REPOSITORY:?Set the Hugging Face repository}
+      MODEL_REVISION: ${COSMOS_REVISION:?Set the immutable checkpoint revision}
+      SERVED_MODEL_NAME: ${COSMOS_MODEL:?Set the served model ID}
+      TENSOR_PARALLEL_SIZE: "1"
+      MAX_MODEL_LEN: "131072"
+      MAX_OUTPUT_TOKENS: ${ADAPTIVE_MAX_OUTPUT_TOKENS:-65536}
+      MAX_NUM_SEQS: ${COSMOS_MAX_NUM_SEQS:-1}
+      HOME: /cache/home
+      HF_HOME: /cache/huggingface
+      FLASHINFER_WORKSPACE_BASE: /cache/flashinfer
+      TVM_FFI_CACHE_DIR: /cache/tvm-ffi
+      VLLM_NO_USAGE_STATS: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      HF_TOKEN_FILE: /run/secrets/hf_token
+      VLLM_CACHE_ROOT: /cache/vllm
+      XDG_CACHE_HOME: /cache/xdg
+      TRITON_CACHE_DIR: /cache/triton
+      TORCHINDUCTOR_CACHE_DIR: /cache/torchinductor
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${COSMOS_GPU_0:-0}"]
+              capabilities: [gpu]
+    shm_size: 32gb
+    secrets: [hf_token]
+    volumes:
+      - type: volume
+        source: evidence-cache
+        target: /cache
+        volume:
+          nocopy: true
+      - ../../infra/blueprint/bringup/adaptive-search/files/serve-model.py:/run/config/serve-model.py:ro
+      - ../../infra/blueprint/bringup/adaptive-search/files/check-reasoning.py:/run/config/check-reasoning.py:ro
+    depends_on:
+      adaptive-model-state-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=10).close()"]
+      interval: 30s
+      timeout: 15s
+      start_period: ${MODEL_START_PERIOD:-30m}
+      retries: 5
+    restart: unless-stopped
+  adaptive-text:
+    image: ${QWEN_IMAGE:?Set the upstream vLLM image digest}
+    user: "${MODEL_UID:-1000}:${MODEL_GID:-1000}"
+    entrypoint: ["python3", "/run/config/serve-model.py"]
+    environment:
+      MODEL_ROLE: text
+      ADAPTIVE_PLANNER_REASONING_MODE: ${ADAPTIVE_PLANNER_REASONING_MODE:-auto}
+      ADAPTIVE_RERANKER_REASONING_MODE: ${ADAPTIVE_RERANKER_REASONING_MODE:-auto}
+      ADAPTIVE_JUDGE_REASONING_MODE: ${ADAPTIVE_JUDGE_REASONING_MODE:-auto}
+      MODEL_REPOSITORY: ${QWEN_REPOSITORY:?Set the Hugging Face repository}
+      MODEL_REVISION: ${QWEN_REVISION:?Set the immutable checkpoint revision}
+      SERVED_MODEL_NAME: ${QWEN_MODEL:?Set the served model ID}
+      TENSOR_PARALLEL_SIZE: "1"
+      MAX_MODEL_LEN: "131072"
+      MAX_OUTPUT_TOKENS: ${ADAPTIVE_MAX_OUTPUT_TOKENS:-65536}
+      MAX_NUM_SEQS: ${QWEN_MAX_NUM_SEQS:-1}
+      HOME: /cache/home
+      HF_HOME: /cache/huggingface
+      FLASHINFER_WORKSPACE_BASE: /cache/flashinfer
+      TVM_FFI_CACHE_DIR: /cache/tvm-ffi
+      VLLM_NO_USAGE_STATS: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      HF_TOKEN_FILE: /run/secrets/hf_token
+      VLLM_CACHE_ROOT: /cache/vllm
+      XDG_CACHE_HOME: /cache/xdg
+      TRITON_CACHE_DIR: /cache/triton
+      TORCHINDUCTOR_CACHE_DIR: /cache/torchinductor
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${QWEN_GPU_0:-1}"]
+              capabilities: [gpu]
+    shm_size: 32gb
+    secrets: [hf_token]
+    volumes:
+      - type: volume
+        source: text-cache
+        target: /cache
+        volume:
+          nocopy: true
+      - ../../infra/blueprint/bringup/adaptive-search/files/serve-model.py:/run/config/serve-model.py:ro
+      - ../../infra/blueprint/bringup/adaptive-search/files/check-reasoning.py:/run/config/check-reasoning.py:ro
+    depends_on:
+      adaptive-model-state-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=10).close()"]
+      interval: 30s
+      timeout: 15s
+      start_period: ${MODEL_START_PERIOD:-30m}
+      retries: 5
+    restart: unless-stopped
+secrets:
+  hf_token:
+    file: ${HF_TOKEN_FILE:-/dev/null}
+volumes:
+  evidence-cache:
+  text-cache:

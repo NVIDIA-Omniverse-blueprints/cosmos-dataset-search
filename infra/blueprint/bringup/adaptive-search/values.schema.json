@@ -1,0 +1,728 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "image": {
+      "type": "string",
+      "minLength": 1
+    },
+    "existingSecret": {
+      "type": "string",
+      "minLength": 1
+    },
+    "imagePullPolicy": {
+      "type": "string",
+      "enum": [
+        "Always",
+        "IfNotPresent",
+        "Never"
+      ]
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "storageSecretNames": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "jobConcurrency": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32
+    },
+    "terminationGracePeriodSeconds": {
+      "type": "integer",
+      "minimum": 30
+    },
+    "env": {
+      "type": "object",
+      "propertyNames": {
+        "not": {
+          "enum": [
+            "GUNICORN_PORT",
+            "GUNICORN_WORKERS",
+            "GUNICORN_TIMEOUT",
+            "ADAPTIVE_JOB_WORKERS",
+            "ADAPTIVE_REQUEST_DB_PATH",
+            "ALLOWED_PIPELINES",
+            "REFINEMENT_RUNNER_MODE",
+            "REFINEMENT_MEDIA_K8S_NAMESPACE",
+            "ADAPTIVE_MULTI_EMBEDDING_ENABLED",
+            "VECTOR_DB_BACKEND",
+            "LANCEDB_URI"
+          ]
+        }
+      },
+      "additionalProperties": {
+        "type": "string"
+      },
+      "properties": {
+        "ADAPTIVE_JUDGE_PER_ITERATION": {
+          "type": "string",
+          "pattern": "^([1-9]|[1-9][0-9]|1[0-9]{2}|200)$"
+        },
+        "ADAPTIVE_JUDGE_FINAL": {
+          "type": "string",
+          "pattern": "^([1-9]|[1-9][0-9]|1[0-9]{2}|200)$"
+        },
+        "ADAPTIVE_MAX_OUTPUT_TOKENS": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "ADAPTIVE_PLANNER_THINKING_TOKENS": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "ADAPTIVE_RERANKER_THINKING_TOKENS": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "ADAPTIVE_JUDGE_THINKING_TOKENS": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "ADAPTIVE_THINKING_BACKEND": {
+          "type": "string",
+          "enum": [
+            "sglang",
+            "vllm"
+          ]
+        },
+        "ADAPTIVE_SEED": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        },
+        "ADAPTIVE_TEMPERATURE": {
+          "type": "string"
+        },
+        "ADAPTIVE_QWEN_TEMPERATURE": {
+          "type": "string"
+        },
+        "ADAPTIVE_TOP_P": {
+          "type": "string"
+        },
+        "ADAPTIVE_REPETITION_PENALTY": {
+          "type": "string"
+        },
+        "ADAPTIVE_PRESENCE_PENALTY": {
+          "type": "string"
+        },
+        "ADAPTIVE_VISUAL_THINKING_TOKENS": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "ADAPTIVE_PLANNER_REASONING_MODE": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "qwen",
+            "off"
+          ]
+        },
+        "ADAPTIVE_VISUAL_REASONING_MODE": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "qwen",
+            "off",
+            "native"
+          ]
+        },
+        "ADAPTIVE_RERANKER_REASONING_MODE": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "qwen",
+            "off"
+          ]
+        },
+        "ADAPTIVE_JUDGE_REASONING_MODE": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "qwen",
+            "off"
+          ]
+        }
+      }
+    },
+    "nodeSelector": {
+      "type": "object"
+    },
+    "resources": {
+      "type": "object"
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "existingSecret": {
+          "type": "string"
+        },
+        "storageClassName": {
+          "type": "string"
+        },
+        "cacheSize": {
+          "type": "string"
+        },
+        "nodeSelector": {
+          "type": "object"
+        },
+        "tolerations": {
+          "type": "array"
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "image": {
+              "type": "string",
+              "pattern": "^.+@sha256:[0-9a-f]{64}$",
+              "not": {
+                "pattern": "^nvcr[.]io/nim/"
+              }
+            },
+            "repository": {
+              "type": "string",
+              "minLength": 1
+            },
+            "revision": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            },
+            "tensorParallelSize": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxModelLen": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxNumSeqs": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "resources": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "image",
+            "repository",
+            "revision",
+            "model",
+            "tensorParallelSize",
+            "maxModelLen",
+            "maxNumSeqs",
+            "resources"
+          ]
+        },
+        "text": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "image": {
+              "type": "string",
+              "pattern": "^.+@sha256:[0-9a-f]{64}$",
+              "not": {
+                "pattern": "^nvcr[.]io/nim/"
+              }
+            },
+            "repository": {
+              "type": "string",
+              "minLength": 1
+            },
+            "revision": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            },
+            "tensorParallelSize": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxModelLen": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxNumSeqs": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "resources": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "image",
+            "repository",
+            "revision",
+            "model",
+            "tensorParallelSize",
+            "maxModelLen",
+            "maxNumSeqs",
+            "resources"
+          ]
+        },
+        "startupFailureThreshold": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "tolerations": {
+      "type": "array"
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "REFINEMENT_REQUEST_TIMEOUT_SECONDS": {
+          "type": "string"
+        },
+        "ADAPTIVE_JUDGE_TIMEOUT_SECONDS": {
+          "type": "string"
+        },
+        "ADAPTIVE_REASONING_EFFORT": {
+          "type": "string"
+        },
+        "ADAPTIVE_ASTRA_MAX_COMPLETION_TOKENS": {
+          "type": "string"
+        },
+        "REFINEMENT_MAX_TOKENS": {
+          "type": "string"
+        },
+        "REFINEMENT_TEMPERATURE": {
+          "type": "string"
+        },
+        "REFINEMENT_VIDEO_FPS": {
+          "type": "string"
+        },
+        "REFINEMENT_MEDIA_TRANSPORT": {
+          "type": "string"
+        },
+        "REFINEMENT_VLM_CONCURRENCY": {
+          "type": "string"
+        },
+        "REFINEMENT_JUDGE_CONCURRENCY": {
+          "type": "string"
+        },
+        "REFINEMENT_REQUEST_MAX_RETRIES": {
+          "type": "string"
+        },
+        "ADAPTIVE_JUDGE_MAX_RETRIES": {
+          "type": "string"
+        },
+        "ADAPTIVE_JOB_MAX_RUNTIME_SECONDS": {
+          "type": "string"
+        },
+        "ADAPTIVE_JOB_RETENTION_DAYS": {
+          "type": "string"
+        },
+        "ADAPTIVE_ALLOW_REPORT_PROFILE": {
+          "type": "string"
+        },
+        "ADAPTIVE_ALLOW_PROTOCOL_OVERRIDE": {
+          "type": "string"
+        },
+        "ADAPTIVE_FRESH_CONNECTIONS": {
+          "type": "string"
+        },
+        "ADAPTIVE_GENERATION_PROMPT_PREFIX": {
+          "type": "string"
+        },
+        "ADAPTIVE_JUDGE_PER_ITERATION": {
+          "type": "string",
+          "pattern": "^([1-9]|[1-9][0-9]|1[0-9]{2}|200)$"
+        },
+        "ADAPTIVE_JUDGE_FINAL": {
+          "type": "string",
+          "pattern": "^([1-9]|[1-9][0-9]|1[0-9]{2}|200)$"
+        },
+        "ADAPTIVE_MAX_OUTPUT_TOKENS": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "ADAPTIVE_PLANNER_THINKING_TOKENS": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "ADAPTIVE_RERANKER_THINKING_TOKENS": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "ADAPTIVE_JUDGE_THINKING_TOKENS": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "ADAPTIVE_THINKING_BACKEND": {
+          "type": "string",
+          "enum": [
+            "sglang",
+            "vllm"
+          ]
+        },
+        "ADAPTIVE_SEED": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        },
+        "ADAPTIVE_TEMPERATURE": {
+          "type": "string"
+        },
+        "ADAPTIVE_QWEN_TEMPERATURE": {
+          "type": "string"
+        },
+        "ADAPTIVE_TOP_P": {
+          "type": "string"
+        },
+        "ADAPTIVE_REPETITION_PENALTY": {
+          "type": "string"
+        },
+        "ADAPTIVE_PRESENCE_PENALTY": {
+          "type": "string"
+        },
+        "ADAPTIVE_VISUAL_THINKING_TOKENS": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "ADAPTIVE_PLANNER_REASONING_MODE": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "qwen",
+            "off"
+          ]
+        },
+        "ADAPTIVE_VISUAL_REASONING_MODE": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "qwen",
+            "off",
+            "native"
+          ]
+        },
+        "ADAPTIVE_RERANKER_REASONING_MODE": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "qwen",
+            "off"
+          ]
+        },
+        "ADAPTIVE_JUDGE_REASONING_MODE": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "qwen",
+            "off"
+          ]
+        },
+        "ADAPTIVE_NATIVE_THINKING_BUDGET_ENABLED": {
+          "type": "string",
+          "enum": [
+            "true",
+            "false",
+            "True",
+            "False"
+          ]
+        }
+      },
+      "required": [
+        "REFINEMENT_REQUEST_TIMEOUT_SECONDS",
+        "ADAPTIVE_JUDGE_TIMEOUT_SECONDS",
+        "ADAPTIVE_REASONING_EFFORT",
+        "ADAPTIVE_ASTRA_MAX_COMPLETION_TOKENS",
+        "REFINEMENT_MAX_TOKENS",
+        "REFINEMENT_TEMPERATURE",
+        "REFINEMENT_VIDEO_FPS",
+        "REFINEMENT_MEDIA_TRANSPORT",
+        "REFINEMENT_VLM_CONCURRENCY",
+        "REFINEMENT_JUDGE_CONCURRENCY",
+        "REFINEMENT_REQUEST_MAX_RETRIES",
+        "ADAPTIVE_JUDGE_MAX_RETRIES",
+        "ADAPTIVE_JOB_MAX_RUNTIME_SECONDS",
+        "ADAPTIVE_JOB_RETENTION_DAYS",
+        "ADAPTIVE_ALLOW_REPORT_PROFILE",
+        "ADAPTIVE_ALLOW_PROTOCOL_OVERRIDE",
+        "ADAPTIVE_FRESH_CONNECTIONS",
+        "ADAPTIVE_GENERATION_PROMPT_PREFIX",
+        "ADAPTIVE_JUDGE_PER_ITERATION",
+        "ADAPTIVE_JUDGE_FINAL",
+        "ADAPTIVE_MAX_OUTPUT_TOKENS",
+        "ADAPTIVE_PLANNER_THINKING_TOKENS",
+        "ADAPTIVE_RERANKER_THINKING_TOKENS",
+        "ADAPTIVE_JUDGE_THINKING_TOKENS",
+        "ADAPTIVE_THINKING_BACKEND",
+        "ADAPTIVE_SEED",
+        "ADAPTIVE_TEMPERATURE",
+        "ADAPTIVE_QWEN_TEMPERATURE",
+        "ADAPTIVE_TOP_P",
+        "ADAPTIVE_REPETITION_PENALTY",
+        "ADAPTIVE_PRESENCE_PENALTY",
+        "ADAPTIVE_PLANNER_REASONING_MODE",
+        "ADAPTIVE_VISUAL_REASONING_MODE",
+        "ADAPTIVE_RERANKER_REASONING_MODE",
+        "ADAPTIVE_JUDGE_REASONING_MODE",
+        "ADAPTIVE_NATIVE_THINKING_BUDGET_ENABLED"
+      ]
+    },
+    "multiEmbedding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "captionBaseUrl": {
+          "type": "string"
+        },
+        "videoBaseUrl": {
+          "type": "string"
+        },
+        "prerequisitesIncluded": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled",
+        "captionBaseUrl",
+        "videoBaseUrl"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "captionBaseUrl": {
+                "pattern": "^https?://[^\\s/?#@]+(:[0-9]+)?/?$"
+              },
+              "videoBaseUrl": {
+                "pattern": "^https?://[^\\s/?#@]+(:[0-9]+)?/?$"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "vectorDatabase": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "type": "string",
+          "enum": [
+            "milvus",
+            "lancedb"
+          ]
+        }
+      },
+      "required": [
+        "backend"
+      ]
+    },
+    "lancedb": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "uri": {
+          "type": "string",
+          "pattern": "^/[A-Za-z0-9_./-]+$"
+        },
+        "persistence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingClaim": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "existingClaim"
+          ]
+        },
+        "baseApiPodLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "expectedCollectionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "uri",
+        "persistence",
+        "baseApiPodLabels",
+        "expectedCollectionId"
+      ]
+    }
+  },
+  "required": [
+    "image",
+    "existingSecret",
+    "jobConcurrency"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "models": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          }
+        },
+        "required": [
+          "models"
+        ]
+      },
+      "then": {
+        "properties": {
+          "env": {
+            "propertyNames": {
+              "not": {
+                "enum": [
+                  "REFINEMENT_PLANNER_MODEL",
+                  "REFINEMENT_PLANNER_BASE_URL",
+                  "REFINEMENT_PLANNER_REVISION",
+                  "REFINEMENT_PLANNER_API_KEY",
+                  "REFINEMENT_JUDGE_MODEL",
+                  "REFINEMENT_JUDGE_BASE_URL",
+                  "REFINEMENT_JUDGE_REVISION",
+                  "REFINEMENT_JUDGE_API_KEY",
+                  "ADAPTIVE_JUDGE_MODEL",
+                  "ADAPTIVE_JUDGE_BASE_URL",
+                  "ADAPTIVE_JUDGE_REVISION",
+                  "ADAPTIVE_JUDGE_API_KEY",
+                  "REFINEMENT_VLM_MODEL",
+                  "REFINEMENT_VLM_BASE_URL",
+                  "REFINEMENT_VLM_REVISION",
+                  "REFINEMENT_VLM_API_KEY",
+                  "ADAPTIVE_THINKING_BACKEND",
+                  "ADAPTIVE_NATIVE_THINKING_BUDGET_ENABLED"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "multiEmbedding": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          }
+        },
+        "required": [
+          "multiEmbedding"
+        ]
+      },
+      "then": {
+        "properties": {
+          "env": {
+            "propertyNames": {
+              "not": {
+                "enum": [
+                  "CAPTION_EMBED_PROVIDER",
+                  "CAPTION_EMBED_MODEL",
+                  "CAPTION_EMBED_DIM",
+                  "CAPTION_EMBED_NIM_URL",
+                  "CAPTION_EMBED_ENDPOINT_PATH",
+                  "CAPTION_EMBED_HEALTH_PATH",
+                  "CAPTION_EMBED_REQUEST_FORMAT",
+                  "COSMOS_EMBED_NIM_URI"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "vectorDatabase": {
+            "properties": {
+              "backend": {
+                "const": "lancedb"
+              }
+            },
+            "required": [
+              "backend"
+            ]
+          }
+        },
+        "required": [
+          "vectorDatabase"
+        ]
+      },
+      "then": {
+        "properties": {
+          "image": {
+            "pattern": "^.+@sha256:[0-9a-f]{64}$"
+          },
+          "lancedb": {
+            "properties": {
+              "persistence": {
+                "properties": {
+                  "existingClaim": {
+                    "minLength": 1,
+                    "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+                  }
+                }
+              },
+              "baseApiPodLabels": {
+                "minProperties": 1
+              },
+              "expectedCollectionId": {
+                "minLength": 1,
+                "pattern": ".*[^\\s].*"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -21,6 +21,8 @@ from typing import Any, Dict, List, Optional
 import pyarrow as pa
 from pydantic import BaseModel, Field, validator
 
+from src.haystack.components.document_identity import UPLOAD_IDENTITY
+
 
 class DataType(str, Enum):
     """
@@ -77,6 +79,14 @@ class MetadataField(BaseModel):
             if v is not None:
                 raise ValueError(f"max_length should be None for dtype {dtype}")
         return v
+
+    @validator("name")
+    def reject_upload_identity_field(cls, value):
+        if value == UPLOAD_IDENTITY:
+            raise ValueError(
+                f"{UPLOAD_IDENTITY} is reserved for server upload identity."
+            )
+        return value
 
     @validator("max_capacity", always=True)
     def validate_max_capacity(

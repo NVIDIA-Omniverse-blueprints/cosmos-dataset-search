@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Both processes must see the existing base CDS LanceDB volume on this host.
+services:
+  adaptive-api:
+    environment:
+      VECTOR_DB_BACKEND: lancedb
+      LANCEDB_URI: /app/data/lancedb
+    volumes:
+      - adaptive_lancedb:/app/data/lancedb
+  adaptive-worker:
+    environment:
+      VECTOR_DB_BACKEND: lancedb
+      LANCEDB_URI: /app/data/lancedb
+    volumes:
+      - adaptive_lancedb:/app/data/lancedb
+volumes:
+  adaptive_lancedb:
+    external: true
+    name: ${ADAPTIVE_LANCEDB_VOLUME:?Set ADAPTIVE_LANCEDB_VOLUME to the existing CDS LanceDB volume name}

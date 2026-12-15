@@ -27,14 +27,21 @@ NVIDIA Cosmos Dataset Search (CDS)
    :caption: Overview
 
    introduction.md
-   architecture.md
 
 .. toctree::
    :maxdepth: 2
    :caption: Quick Start Deployment
 
+   build-images.md
    docker-compose-prerequisites.md
    docker-compose-deployment.md
+   ce1-oss-deployment.md
+   cradio-v4.md
+   vector-database-deployment.md
+   adaptive-search-deployment
+   adaptive-search-astra
+   adaptive-search-serving
+   adaptive-search-sample.md
    aws-eks-deployment.md
 
 .. toctree::
@@ -47,16 +54,38 @@ NVIDIA Cosmos Dataset Search (CDS)
 
 .. toctree::
    :maxdepth: 2
+   :caption: Additional Guides
+
+   guides/minio-support.md
+   guides/gpu-memory-management.md
+   search-and-filtering.md
+   pyramidal-video-search.md
+   multicamera.md
+   refinement-guide.md
+   event-reranking.md
+   metadata-updates.md
+   adaptive-search-multi-embedding-oss.md
+
+.. toctree::
+   :maxdepth: 2
    :caption: Reference Documentation
 
-   api_reference.md
-   release-containers.md
-   import-url-security.md
+   api-overview.md
+   adaptive-search.md
+   api-reference.rst
+   guides/api-examples.md
    performance.md
 
 .. toctree::
    :maxdepth: 2
    :caption: Troubleshooting
 
-   troubleshooting-docker-compose.md
    troubleshooting.md
+   troubleshooting-docker-compose.md
+   troubleshooting-kubernetes.md
+
+.. toctree::
+   :hidden:
+
+   adaptive-search-networking
+   adaptive-search-release

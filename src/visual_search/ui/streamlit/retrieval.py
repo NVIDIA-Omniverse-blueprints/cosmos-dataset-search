@@ -514,7 +514,13 @@ def app(media_key: str, endpoint: str) -> None:
                 )
                 filters = st.text_input(
                     "Pre-filters",
-                    help="EBNF grammar (see https://milvus.io/docs/boolean.md)",
+                    help="Filter results using boolean expressions on metadata fields.",
+                )
+                st.caption(
+                    "📖 [Search & Filtering Guide](https://github.com/NVIDIA/cosmos-dataset-search/blob/main/docs/guides/search-and-filtering.md) · "
+                    "[Milvus reference](https://milvus.io/docs/boolean.md)  \n"
+                    "Filter operators: `==`, `!=`, `>`, `<`, `AND`, `OR`, `IN`, `LIKE`  \n"
+                    "Example: `vehicle_type == \"car\" and action == \"lane_change\"`"
                 )
                 reconstruct = st.checkbox("Reconstruct", value=False)
 
