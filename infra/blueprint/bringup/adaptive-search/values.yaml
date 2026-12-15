@@ -1,0 +1,114 @@
+# Build/publish the application from this checkout; no internal image defaults.
+image: ""
+imagePullPolicy: IfNotPresent
+imagePullSecrets: []
+# Existing Secret containing the same key/value configuration as .env.adaptive.
+existingSecret: ""
+# Concurrent queries per worker process (1-32); validation submits only 3.
+jobConcurrency: 5
+terminationGracePeriodSeconds: 120
+env: {}
+# Lance mode shares the base CDS API's existing full-root RWO claim in this namespace.
+# Coordinate base rollouts/node moves by stopping adaptive first; see deployment guide.
+vectorDatabase:
+  backend: milvus
+lancedb:
+  uri: /app/data/lancedb
+  persistence:
+    existingClaim: ""
+  # Must uniquely select the existing base API pod, never this adaptive pod.
+  baseApiPodLabels: {}
+  # Existing indexed collection checked before either adaptive process starts.
+  expectedCollectionId: ""
+# Requires the Nemotron caption provider and pyramidal CE1 pipeline in the application image and aligned indexed collections.
+multiEmbedding:
+  enabled: false
+  # Set true only after validating the caption provider and pyramidal pipeline in the selected application image.
+  prerequisitesIncluded: false
+  captionBaseUrl: ""
+  videoBaseUrl: ""
+nodeSelector: {}
+tolerations: []
+resources:
+  api:
+    requests: {cpu: 500m, memory: 2Gi}
+    limits: {cpu: "2", memory: 6Gi}
+  worker:
+    requests: {cpu: "1", memory: 2Gi}
+    limits: {cpu: "4", memory: 8Gi}
+# Optional named media Secrets in this release namespace. Grants GET only.
+storageSecretNames: []
+models:
+  enabled: false
+  # Optional Secret with HF_TOKEN for gated/private Hugging Face repositories.
+  existingSecret: ""
+  storageClassName: ""
+  cacheSize: 250Gi
+  # Ten-second startup checks; increase for cold downloads/compilation.
+  startupFailureThreshold: 180
+  nodeSelector: {}
+  tolerations: []
+  evidence:
+    image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
+    repository: nvidia/Cosmos3-Nano
+    revision: e59a53c25979a090fa8706c9acc0c254a6e89b92
+    model: nvidia/cosmos3-nano-reasoner
+    tensorParallelSize: 1
+    maxModelLen: 131072
+    maxNumSeqs: 1
+    resources:
+      requests: {cpu: "4", memory: 64Gi, nvidia.com/gpu: 1}
+      limits: {cpu: "16", memory: 192Gi, nvidia.com/gpu: 1}
+  text:
+    image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
+    repository: Qwen/Qwen3.5-35B-A3B
+    revision: 59d61f3ce65a6d9863b86d2e96597125219dc754
+    model: qwen/qwen3.5-35b-a3b
+    tensorParallelSize: 1
+    maxModelLen: 131072
+    maxNumSeqs: 1
+    resources:
+      requests: {cpu: "4", memory: 64Gi, nvidia.com/gpu: 1}
+      limits: {cpu: "16", memory: 192Gi, nvidia.com/gpu: 1}
+
+# Non-secret defaults. existingSecret overrides these; explicit env overrides both.
+defaults:
+  ADAPTIVE_MAX_OUTPUT_TOKENS: "65536"
+  ADAPTIVE_PLANNER_THINKING_TOKENS: "15360"
+  ADAPTIVE_RERANKER_THINKING_TOKENS: "15360"
+  ADAPTIVE_JUDGE_THINKING_TOKENS: "8192"
+  # Visual budget is computed in the defaults ConfigMap: bundled Nano/Super
+  # use 4096, other deployments 15360. Set this key here to override either.
+  # ADAPTIVE_VISUAL_THINKING_TOKENS: "15360"
+  ADAPTIVE_PLANNER_REASONING_MODE: "auto"
+  ADAPTIVE_VISUAL_REASONING_MODE: "auto"
+  ADAPTIVE_RERANKER_REASONING_MODE: "auto"
+  ADAPTIVE_JUDGE_REASONING_MODE: "auto"
+  ADAPTIVE_THINKING_BACKEND: "vllm"
+  ADAPTIVE_NATIVE_THINKING_BUDGET_ENABLED: "false"
+  ADAPTIVE_TEMPERATURE: "0.6"
+  ADAPTIVE_QWEN_TEMPERATURE: "1.0"
+  ADAPTIVE_TOP_P: "0.95"
+  ADAPTIVE_REPETITION_PENALTY: "1.05"
+  ADAPTIVE_PRESENCE_PENALTY: "0.3"
+  ADAPTIVE_SEED: "1729"
+  REFINEMENT_REQUEST_TIMEOUT_SECONDS: "3720"
+  ADAPTIVE_JUDGE_TIMEOUT_SECONDS: "3720"
+  ADAPTIVE_JUDGE_PER_ITERATION: "100"
+  ADAPTIVE_JUDGE_FINAL: "200"
+  ADAPTIVE_REASONING_EFFORT: "high"
+  ADAPTIVE_ASTRA_MAX_COMPLETION_TOKENS: "32768"
+  REFINEMENT_MAX_TOKENS: "32768"
+  REFINEMENT_TEMPERATURE: "0"
+  REFINEMENT_VIDEO_FPS: "4"
+  REFINEMENT_MEDIA_TRANSPORT: "base64"
+  REFINEMENT_VLM_CONCURRENCY: "6"
+  REFINEMENT_JUDGE_CONCURRENCY: "4"
+  REFINEMENT_REQUEST_MAX_RETRIES: "0"
+  ADAPTIVE_JUDGE_MAX_RETRIES: "0"
+  ADAPTIVE_JOB_MAX_RUNTIME_SECONDS: "0"
+  ADAPTIVE_JOB_RETENTION_DAYS: "30"
+  ADAPTIVE_ALLOW_REPORT_PROFILE: "false"
+  ADAPTIVE_ALLOW_PROTOCOL_OVERRIDE: "false"
+  ADAPTIVE_FRESH_CONNECTIONS: "true"
+  ADAPTIVE_GENERATION_PROMPT_PREFIX: "Front-facing vehicle dashcam video. "

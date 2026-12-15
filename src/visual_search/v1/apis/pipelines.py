@@ -70,3 +70,31 @@ def draw_pipeline(name: str, mode: PipelineMode = PipelineMode.INDEX) -> Respons
             detail=(f"Requested pipeline {name} does not exist or is disabled!"),
         )
     return Response(image_bytes, media_type="image/png")
+
+
+@router.get(
+    "/ready", tags=["Health"], summary="Check selected vector storage readiness"
+)
+def get_ready() -> dict:
+    from src.haystack.components.vector_store import backend_for_store, selected_backend
+    from src.visual_search.common.pipelines import (
+        enabled_pipelines,
+        get_document_stores,
+    )
+
+    backend = selected_backend()
+    stores = {
+        store
+        for pipeline in enabled_pipelines.values()
+        for store in get_document_stores(pipeline.index_pipeline)
+    }
+    if not stores:
+        raise HTTPException(503, "No storage-backed pipeline is ready")
+    try:
+        for store in stores:
+            if backend_for_store(store) != backend:
+                raise RuntimeError("Pipeline storage does not match selected backend")
+            store.client.list_collections()
+    except Exception as exc:
+        raise HTTPException(503, "Selected vector storage is not ready") from exc
+    return {"status": "ready", "backend": backend}

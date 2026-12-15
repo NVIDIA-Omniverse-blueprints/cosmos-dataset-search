@@ -2,37 +2,23 @@
 
 ## Overview
 
-This document provides comprehensive performance benchmarks for the Cosmos Video Dataset Search (CVDS) system, covering three key performance areas:
+This document provides comprehensive performance benchmarks for the Cosmos Dataset Search (CDS) system, covering three key performance areas:
 
 1. **Bulk Ingestion Performance**: GPU-accelerated embedding ingestion using Milvus GPU_CAGRA indexing
 2. **Video Ingestion Performance**: End-to-end video processing and embedding generation
 3. **Text Search Latency Performance**: Query response times for semantic search
 
-All benchmarks were conducted on NVIDIA L40 GPU hardware with optimized Milvus configurations.
-
-> **Note:** The benchmark uses the optimized Milvus configuration from [`deploy/standalone/milvus_l40_standalone_optimized.yaml`](../../deploy/standalone/milvus_l40_standalone_optimized.yaml).
-To apply this configuration, ensure it is mounted in [`deploy/standalone/docker-compose.build.yml`](../../deploy/standalone/docker-compose.build.yml) under the `milvus` service (using a `volumes` entry). For example:
-
-```yaml
-services:
-  milvus:
-    # ...
-    volumes:
-      - ./deploy/standalone/milvus_l40_standalone_optimized.yaml:/milvus/configs/milvus.yaml
-```
-
-This ensures the Milvus instance uses the performance-optimized configuration for the benchmarks described below.
-
+These historical measurements used an NVIDIA L40 GPU, the software versions listed below and a benchmark-specific Milvus configuration named `milvus_l40_standalone_optimized.yaml`, mounted at `/milvus/configs/milvus.yaml` in the Milvus container. Reproducing the measurements requires that configuration and the ingestion and latency drivers referenced below. Those files are absent from the release checkout. For the supported Compose setup, use the [deployment guide](docker-compose-deployment.md) and its [Milvus configuration](../../deploy/standalone/milvus_localstack.yaml).
 
 ## Reference Documentation
 
-For more information about the technologies used in these benchmarks:
+Refer to the following more information about the technologies used in these benchmarks:
 
-- **GPU_CAGRA Index**: [Milvus GPU_CAGRA Documentation](https://milvus.io/docs/gpu-cagra.md) - Official documentation for GPU_CAGRA index configuration and usage
-- **GPU_CAGRA Technical Overview**: [Milvus Introduces GPU Index CAGRA](https://zilliz.com/blog/Milvus-introduces-GPU-index-CAGRA) - Technical deep dive into CAGRA architecture and performance
-- **Milvus GPU Configuration**: [Install Milvus Standalone with Docker Compose (GPU)](https://milvus.io/docs/install_standalone-docker-compose-gpu.md) - GPU setup and configuration guide
-- **CAGRA Parameter Tuning**: [cuVS Automated Tuning Guide](https://docs.rapids.ai/api/cuvs/nightly/tuning_guide/) - Guide for automated hyper-parameter optimization (HPO) of CAGRA graph parameters using GPU-accelerated tuning
-- **Comparing Vector Indexes**: [cuVS Comparing Performance of Vector Indexes](https://docs.rapids.ai/api/cuvs/nightly/comparing_indexes/) - Methodology for recall-aware performance comparison and benchmarking of vector search indexes
+- **GPU_CAGRA Index**: [Milvus GPU_CAGRA Documentation](https://milvus.io/docs/gpu-cagra.md): Official documentation for `GPU_CAGRA` index configuration and usage
+- **GPU_CAGRA Technical Overview**: [Milvus Introduces GPU Index CAGRA](https://zilliz.com/blog/Milvus-introduces-GPU-index-CAGRA): Technical deep dive into CAGRA architecture and performance.
+- **Milvus GPU Configuration**: [Install Milvus Standalone with Docker Compose (GPU)](https://milvus.io/docs/install_standalone-docker-compose-gpu.md): GPU setup and configuration guide
+- **CAGRA Parameter Tuning**: [cuVS Automated Tuning Guide](https://docs.rapids.ai/api/cuvs/nightly/tuning_guide/): Guide for automated hyper-parameter optimization (HPO) of CAGRA graph parameters using GPU-accelerated tuning
+- **Comparing Vector Indexes**: [cuVS Comparing Performance of Vector Indexes](https://docs.rapids.ai/api/cuvs/nightly/comparing_indexes/): Methodology for recall-aware performance comparison and benchmarking of vector search indexes
 
 ## Test Environment
 
@@ -40,19 +26,20 @@ For more information about the technologies used in these benchmarks:
 
 | Component | Specification |
 |-----------|--------------|
-| **GPU** | NVIDIA L40 (48GB VRAM) |
-| **CPU** | AMD EPYC 7232P 8-Core Processor (16 threads) |
-| **RAM** | 126GB DDR4 |
-| **Storage** | 1.7TB NVMe SSD |
-| **OS** | Ubuntu 22.04 LTS (Linux 5.15.0-153) |
+| **GPU** | NVIDIA L40 (46GB VRAM) |
+| **CPU** | AMD EPYC 7313P 16-Core Processor (32 threads) |
+| **RAM** | 125GB DDR4 |
+| **Storage** | 1.8TB NVMe SSD |
+| **OS** | Ubuntu 22.04 LTS |
 
 ### Software Stack
 
 | Component | Version |
 |-----------|---------|
-| **Milvus** | 2.4.4-gpu (standalone mode) |
+| **Milvus** | 2.6.4-gpu (standalone mode) |
+| **Cosmos-embed NIM** | 1.1.0 (with L40 GPU support) |
 | **CUDA** | 13.0 |
-| **NVIDIA Driver** | 580.65.06 |
+| **NVIDIA Driver** | 580 |
 | **Index Type** | GPU_CAGRA |
 | **Storage Backend** | LocalStack S3 (development) |
 
@@ -62,7 +49,7 @@ For more information about the technologies used in these benchmarks:
 
 ### Overview
 
-Bulk ingestion benchmarks measure the throughput of loading pre-computed embeddings into Milvus with GPU_CAGRA indexing. This is useful for initial dataset loading or batch updates.
+Bulk ingestion benchmarks measure the throughput of loading pre-computed embeddings into Milvus with `GPU_CAGRA` indexing. This is useful for initial dataset loading or batch updates.
 
 ### How to Run Bulk Ingestion Benchmarks
 
@@ -83,16 +70,16 @@ python3 scripts/evals/bulk_ingestion_performance/generate_data.py \
   --batch-size 250000
 ```
 
-**Parameters:**
-- `--output`: Output parquet file path
-- `--num-vectors`: Number of vectors to generate (default: 1M)
-- `--embedding-dim`: Embedding dimension (default: 256)
-- `--batch-size`: Batch size for writing (default: 100K)
+**Parameters**:
+- `--output`: The output Parquet file path
+- `--num-vectors`: The number of vectors to generate (default: 1M)
+- `--embedding-dim`: The embedding dimension (default: 256)
+- `--batch-size`: The batch size for writing (default: 100K)
 
-**Output:** A parquet file with schema:
-- `id` (string): Unique vector ID
-- `embedding` (list of float32): Normalized embedding vector
-- `$meta` (string): JSON metadata
+**Output**: A parquet file with the following schema:
+- `id` (string): A unique vector ID
+- `embedding` (list of float32): A normalized embedding vector
+- `$meta` (string): JSON metadata for each vector
 
 #### Step 2: Run the Benchmark
 
@@ -120,15 +107,15 @@ python3 scripts/evals/bulk_ingestion_performance/run_benchmark.py \
 ```
 
 **The benchmark will:**
-1. Upload parquet file to LocalStack S3 (if not skipped)
-2. Create a GPU_CAGRA collection (if not skipped)
-3. Initiate bulk insert via `/v1/insert-data` API
-4. Monitor progress every 5 seconds
-5. Report final throughput metrics
+1. Upload the Parquet file to LocalStack S3 (if not skipped).
+2. Create a `GPU_CAGRA` collection (if not skipped).
+3. Initiate bulk insert via `/v1/insert-data` API.
+4. Monitor progress every 5 seconds.
+5. Report final throughput metrics.
 
 #### Step 3: Configuration
 
-**Key Settings:**
+**Key Settings**:
 - **GPU Memory Pool**: 16GB init / 30GB max (optimized for L40 48GB VRAM)
 - **Segment Size**: 2GB (optimal for GPU_CAGRA indexing)
 - **Build Parallel**: 1 (CUVS team recommendation for single GPU)
@@ -148,10 +135,10 @@ python3 scripts/evals/bulk_ingestion_performance/run_benchmark.py \
 
 | Metric | Value |
 |--------|-------|
-| **Total Time** | 419.38 seconds |
-| **Average Throughput** | **23,845 vectors/second** |
-| **Throughput (per minute)** | 1,430,700 vectors/minute |
-| **Throughput (per hour)** | 85,842,000 vectors/hour |
+| **Total Time** | 191.65 seconds (3.19 minutes) |
+| **Average Throughput** | **52,180 vectors/second** |
+| **Throughput (per minute)** | 3,130,786 vectors/minute |
+| **Throughput (per hour)** | 187,847,142 vectors/hour |
 
 ### Performance Breakdown
 
@@ -163,7 +150,7 @@ The bulk ingestion process consists of three main phases:
 
 ### GPU Indexing Performance (Isolated)
 
-When measured independently (without S3 I/O overhead), the GPU_CAGRA indexing performance for our setup is significantly higher:
+When measured independently (without S3 I/O overhead), the `GPU_CAGRA` indexing performance for the setup is significantly higher:
 
 | Metric | Value |
 |--------|-------|
@@ -175,7 +162,7 @@ When measured independently (without S3 I/O overhead), the GPU_CAGRA indexing pe
 
 The system uses a conservative GPU memory allocation strategy:
 
-- **CE1 OSS service**: ~12 GB (embedding model)
+- **Cosmos-embed NIM**: ~12 GB (embedding model)
 - **Milvus GPU Pool**: 13.4 GB active (configured: 16GB init / 30GB max)
 - **Available Headroom**: ~28 GB unused
 
@@ -183,11 +170,10 @@ The system uses a conservative GPU memory allocation strategy:
 
 ### Current Scenario
 
-1. **S3 I/O Throughput** (Primary Bottleneck)
-   - LocalStack adds significant overhead compared to production S3
-   - Data loading phase dominates total time (61%)
-   - Network transfer and deserialization overhead
-
+**S3 I/O Throughput** (Primary Bottleneck)
+- LocalStack adds significant overhead compared to production S3.
+- The data loading phase dominates the total processing time (61%).
+- There is network transfer and deserialization overhead.
 
 ### Optimization Opportunities
 
@@ -195,7 +181,7 @@ The system uses a conservative GPU memory allocation strategy:
 
 1. **Production S3 Backend**
    - **Expected Improvement**: 2-3x throughput
-   - Replace LocalStack with AWS S3 or MinIO cluster
+   - Replaces LocalStack with AWS S3 or MinIO cluster
    - Reduces I/O bottleneck significantly
 
 2. **Increase Segment Size**
@@ -216,22 +202,22 @@ The system uses a conservative GPU memory allocation strategy:
 #### Medium-Impact Optimizations
 
 5. **Larger Read Buffers**
-   - Increase from 16MB to 64-128MB
+   - Increases from 16MB to 64-128MB
    - Reduces number of S3 requests
 
 6. **Pre-stage Data**
-   - Upload data to S3 before benchmarking
-   - Measure pure indexing performance
+   - Uploads data to S3 before benchmarking
+   - Measures pure indexing performance
 
 7. **Multiple Parquet Files**
-   - Split 10M vectors into multiple files
-   - Enable parallel file processing
+   - Splits 10M vectors into multiple files
+   - Enables parallel file processing
 
 ### Expected Performance with Optimizations
 
 | Optimization Level | Expected Throughput | Estimated Time (10M) |
 |-------------------|---------------------|---------------------|
-| **Current** | 23,845 vec/s | 6.98 minutes
+| **Current** | 52,180 vec/s | 3.19 minutes
 
 ---
 
@@ -239,13 +225,13 @@ The system uses a conservative GPU memory allocation strategy:
 
 ### Overview
 
-Video ingestion benchmarks measure the end-to-end performance of processing video files, generating embeddings using CE1 OSS service, and storing them in Milvus. This represents the real-world use case of ingesting video datasets.
+Video ingestion benchmarks measure the end-to-end performance of processing video files, generating embeddings using Cosmos Embed1 NIM, and storing them in Milvus. This represents the real-world use case of ingesting video datasets.
 
 ### How to Run Video Ingestion Benchmarks
 
 #### Step 1: Download Video Dataset
 
-Download the MSR-VTT test dataset (1000 videos):
+Download the MSR-VTT test dataset, which contains 1000 videos:
 
 ```bash
 # Download using prepared configuration
@@ -268,28 +254,17 @@ python3 scripts/evals/video_ingestion_performance/http_file_host.py \
   --csv-path hosted_files.csv
 ```
 
-This will:
-- Start an HTTP server on port 8234
-- Generate a CSV file (`hosted_files.csv`) with video URLs
-- Output the base URL (e.g., `http://192.0.2.10:8234`)
+This will perform the following steps:
+- Start an HTTP server on port 8234.
+- Generate a CSV file (`hosted_files.csv`) with video URLs.
+- Output the base URL (e.g. `http://10.63.179.185:8234`).
 
-Allow that exact trusted HTTP origin in `deploy/standalone/.env`, using the base
-URL printed by the server without a trailing path:
-
-```bash
-COSMOS_EMBED_PRESIGNED_URL_ALLOWED_HTTP_ORIGINS=http://192.0.2.10:8234
-```
-
-Then run `make test-integration-up` to recreate the CE1 service with the new
-value. Multiple trusted HTTP origins must be comma-separated. HTTPS media does
-not require this setting.
-
-**Parameters:**
-- `--url-host-mode`: How to determine the host URL (`interface`, `localhost`, or `ip`)
-- `--interface`: Network interface name (e.g., `enp2s0f0np0`)
-- `--root`: Root directory containing videos
-- `--port`: HTTP server port
-- `--csv-path`: Output CSV file with video URLs
+**Parameters**:
+- `--url-host-mode`: The method for determining the host URL (`interface`, `localhost`, or `ip`)
+- `--interface`: The network interface name (e.g., `enp2s0f0np0`)
+- `--root`: The root directory containing videos
+- `--port`: The HTTP server port
+- `--csv-path`: The output CSV file with video URLs
 
 #### Step 3: Create Collection
 
@@ -301,11 +276,11 @@ cds collections create \
   --name "MSR-VTT Performance Test"
 ```
 
-Note the returned `collection_id` for the next step.
+Note the returned `collection_id` value for the next step.
 
 #### Step 4: Run Ingestion Benchmark
 
-Ingest videos using the `url_ingestion.py` script:
+Ingest the videos using the `url_ingestion.py` script:
 
 ```bash
 # Run video ingestion benchmark
@@ -316,45 +291,41 @@ python3 scripts/evals/video_ingestion_performance/url_ingestion.py \
   --max-videos 1000 \
   --batch-size 64 \
   --base-url http://localhost:8888 \
-  --cosmos-embed-base-url http://localhost:9000 \
+  --nim-base-url http://localhost:9000 \
   --measure-embed-delta \
   --csv-out report.csv
 ```
 
-**Parameters:**
-- `--collection-id`: Target collection ID
-- `--csv`: CSV file with video URLs (from Step 2)
-- `--max-videos`: Maximum number of videos to process
-- `--batch-size`: Number of videos per batch sent to embedding service
-- `--base-url`: Visual search API endpoint
-- `--cosmos-embed-base-url`: CE1 OSS service endpoint
-- `--measure-embed-delta`: Measure CE1 OSS service embedding latency separately
-- `--csv-out`: Output CSV file for detailed per-batch metrics
+**Parameters**:
+- `--collection-id`: The target collection ID
+- `--csv`: A CSV file with video URLs (generated in Step 2)
+- `--max-videos`: The maximum number of videos to process
+- `--batch-size`: The number of videos per batch sent to the embedding service
+- `--base-url`: The CDS API endpoint
+- `--nim-base-url`: The Cosmos Embed1 embeddings endpoint
+- `--measure-embed-delta`: A flag that enables measuring the NIM embedding latency separately
+- `--csv-out`: The output CSV file for detailed per-batch metrics
 
 ### MSR-VTT 1000 Videos Benchmark
 
-> **Legacy baseline:** The static figures in this section predate the
-> source-built CE1 OSS backend. Re-run the command above before using results
-> as CE1 OSS performance evidence.
-
-**Test Configuration:**
+**Test Configuration**:
 - **Dataset**: MSR-VTT test set (1000 videos)
 - **Video Format**: MP4
-- **Embedding Model**: Legacy pre-OSS service (running on same L40 GPU)
+- **Embedding Model**: Cosmos Embed1 NIM (running on the same L40 GPU)
 - **Batch Size**: 64 videos per batch
-- **Total Batches**: 16 batches (15 full batches of 64 + 1 partial batch of 40)
+- **Total Batches**: 16 batches (15 full batches of 64, plus 1 partial batch of 40)
 - **Video Hosting**: Local HTTP server (port 8234)
 
-**Results:**
+**Results**:
 
 | Metric | Value |
 |--------|-------|
 | **Total Videos** | 1000 |
-| **Total Time** | 53.09 seconds |
-| **Average Throughput** | **18.84 videos/second** |
-| **Throughput (per minute)** | 1,130 videos/minute |
-| **Throughput (per hour)** | 67,800 videos/hour |
-| **Per-Video Processing Time** | 0.053 seconds |
+| **Total Time** | 42.44 seconds |
+| **Average Throughput** | **23.56 videos/second** |
+| **Throughput (per minute)** | 1,414 videos/minute |
+| **Throughput (per hour)** | 84,816 videos/hour |
+| **Per-Video Processing Time** | 0.042 seconds |
 | **Success Rate** | 100% (1000/1000) |
 
 ### Per-Batch Performance Breakdown
@@ -363,75 +334,96 @@ python3 scripts/evals/video_ingestion_performance/url_ingestion.py \
 
 | Metric | Value |
 |--------|-------|
-| **Min Latency** | 2.09 seconds |
-| **Avg Latency** | 3.14 seconds |
-| **Max Latency** | 4.25 seconds |
+| **Min Latency** | 1.66 seconds |
+| **Avg Latency** | 2.62 seconds |
+| **Max Latency** | 3.32 seconds |
 
-**Legacy Embedding Service (Embedding Generation):**
-
-| Metric | Value |
-|--------|-------|
-| **Min Latency** | 1.71 seconds |
-| **Avg Latency** | 2.75 seconds |
-| **Max Latency** | 2.96 seconds |
-
-**CDS Overhead (CDS API - Legacy Embedding Service):**
+**Cosmos-embed NIM (Embedding Generation):**
 
 | Metric | Value |
 |--------|-------|
-| **Avg Overhead** | 0.39 seconds |
-| **Overhead Percentage** | 12.4% of total time |
+| **Min Latency** | 1.5 seconds |
+| **Avg Latency** | 2.5 seconds |
+| **Max Latency** | 3.2 seconds |
+
+**CDS Overhead (CDS API - NIM):**
+
+| Metric | Value |
+|--------|-------|
+| **Avg Overhead** | ~0.12 seconds |
+| **Overhead Percentage** | ~5% (NIM-dominated) |
 
 ### Performance Analysis
 
 **Key Insights:**
 
-1. **Embedding Generation Dominates**: The legacy embedding service takes ~2.75s per batch (64 videos), which is **87.6%** of total processing time. Re-measure this for CE1 OSS.
+1. **Embedding generation dominates the processing time**: The Cosmos-embed NIM takes ~2.5s per batch (64 videos), which is the primary bottleneck.
 
-2. **CDS API Overhead is Minimal**: The CDS API overhead (video download from HTTP, Milvus insertion, orchestration) is only ~0.39s per batch (**12.4%** of total time), showing efficient pipeline implementation.
+2. **CDS API overhead is minimal**: The CDS overhead (video download from HTTP, Milvus insertion, orchestration) is negligible (~5%) compared to NIM processing time.
 
-3. **Batch Processing is Efficient**: Processing 64 videos in ~3.14s achieves high GPU utilization on the embedding model, with minimal per-video overhead.
+3. **Batch processing is consistent**: Processing 64 videos in ~2.62s shows stable performance across batches.
 
-4. **Consistent Performance**: Low latency variance (2.09s - 4.25s) indicates stable processing across all batches.
+4. **Consistent performance**: Low latency variance (1.66s - 3.32s) indicates stable processing across all batches.
 
-5. **High Throughput**: At **18.84 videos/second**, the system can process approximately **68K videos per hour**, making it suitable for large-scale video dataset ingestion.
+5. **Throughput**: At **23.56 videos/second**, the system can process approximately **85K videos per hour**.
 
 ### Detailed Batch Statistics
 
-Sample of per-batch performance :
+The following are samples of per-batch performance:
 
-| Batch | Size | CDS Latency (s) | Legacy Embed Latency (s) | Overhead (s) |
+| Batch | Size | CDS Latency (s) | NIM Latency (s) | Overhead (s) |
 |-------|------|-----------------|-----------------|--------------|
-| 1 | 64 | 4.25 | 2.86 | 1.39 |
-| 2 | 64 | 2.92 | 2.77 | 0.16 |
-| 3 | 64 | 3.26 | 2.79 | 0.46 |
-| 8 | 64 | 3.19 | 2.80 | 0.38 |
-| 15 | 64 | 2.98 | 2.83 | 0.15 |
-| 16 | 40 | 2.09 | 1.71 | 0.38 |
+| 1 | 64 | 3.32 | 3.20 | 0.12 |
+| 2 | 64 | 2.62 | 2.50 | 0.12 |
+| 3 | 64 | 2.61 | 2.49 | 0.12 |
+| 8 | 64 | 2.65 | 2.53 | 0.12 |
+| 15 | 64 | 2.67 | 2.55 | 0.12 |
+| 16 | 40 | 1.66 | 1.54 | 0.12 |
 
-**Observations:**
-- First batch has higher latency (4.25s) due to cold start / initialization
-- Subsequent batches stabilize around 3.0-3.3s
-- Last batch (40 videos) is proportionally faster (2.09s)
-- The legacy embedding-service latency was consistent (2.75s ± 0.1s)
+**Observations**:
+- The first batch has slightly higher latency (3.32s) due to cold start / initialization.
+- Subsequent batches stabilize around 2.6-2.7s.
+- The last batch of 40 videos is proportionally faster (1.66s).
+- The NIM latency is very consistent (~2.5s ± 0.1s).
+
+### Video Ingestion Performance Notes
+
+**Important:** Video ingestion throughput is highly dependent on correct GPU detection and worker configuration. The Cosmos-embed NIM automatically detects GPU type and configures optimal worker counts:
+
+| GPU SKU | Download Workers | Decode Workers | Preprocessing Workers | Embedding Workers |
+|---------|-----------------|----------------|----------------------|-------------------|
+| **L40S** | 12 | 12 | 4 | 2 |
+| L4 | 6 | 6 | 2 | 1 |
+| H100 | 16 | 16 | 8 | 4 |
+
+**Note:** Ensure correct GPU SKU detection in NIM logs. If NIM incorrectly detects your GPU (e.g., L40 detected as L4), set the `PIPELINE_GPU_SKU` environment variable to override:
+
+```bash
+PIPELINE_GPU_SKU=l40s  # Force L40S worker configuration
+```
 
 ### Video Ingestion Optimization Opportunities
 
-1. **Optimize Batch Size**
+1. **GPU SKU Configuration**
+   - Set `PIPELINE_GPU_SKU` environment variable for optimal worker configuration
+   - NIM may incorrectly detect GPU SKU (e.g., L40 detected as L4)
+   - Valid SKUs: `l40s`, `h100`, `a100`, `l4`, etc.
+
+2. **Optimize Batch Size**
    - Current: 64 videos/batch
    - Trade-off: Larger batches = better GPU utilization but longer latency per batch
    - Smaller batches = more frequent progress updates but potential GPU underutilization
    - Recommendation: Test batch sizes 16, 32, 64 to find optimal balance
 
-2. **Dedicated GPU for Embedding**
-   - Current: The embedding service shares an L40 GPU with Milvus
+3. **Dedicated GPU for Embedding**
+   - Current: Cosmos-embed NIM shares L40 GPU with Milvus
    - Alternative: Dedicated GPU for embeddings
    - Benefit: Eliminate GPU contention, potentially 20-30% throughput improvement
 
-3. **Parallel Processing**
+4. **Parallel Processing**
    - Current: Single-threaded batch processing
    - Alternative: Multiple parallel workers with smaller batches, `cds` cli implements Ray workers for ingestion
-   - Benefit: Overlap downloads and request preparation. CDS 1.2.0 CE1 video decoding is GPU-only; these historical measurements do not benchmark the new runtime.
+   - Benefit: Better utilization of multi-core CPU for video decoding and HTTP downloads
 
 ---
 
@@ -453,92 +445,88 @@ python3 scripts/evals/video_ingestion_performance/latency_test.py \
   --verbose \
   --collection-id <collection_id> \
   --csv-out latency_report.csv \
-  --cosmos-embed-base-url http://localhost:9000 \
+  --nim-base-url http://localhost:9000 \
   --query-pool-size 200 \
   --duration 60 \
   --top-k 20
 ```
 
-**Parameters:**
-- `--base-url`: Visual search API endpoint
-- `--collection-id`: Target collection ID
-- `--cosmos-embed-base-url`: CE1 OSS service endpoint
-- `--query-pool-size`: Number of diverse queries to generate (default: 200)
-- `--duration`: Test duration in seconds (default: 60)
-- `--top-k`: Number of results to retrieve per query (default: 20)
-- `--csv-out`: Output CSV file for detailed results
+**Parameters**:
+- `--base-url`: The CDS API endpoint
+- `--collection-id`: The target collection ID
+- `--nim-base-url`: The Cosmos Embed1 embeddings endpoint
+- `--query-pool-size`: The number of diverse queries to generate (default: 200)
+- `--duration`: The test duration in seconds (default: 60)
+- `--top-k`: The number of results to retrieve per query (default: 20)
+- `--csv-out`: The output CSV file for detailed results
 
-**The benchmark will:**
-1. Generate a diverse pool of text queries
-2. Measure baseline API latency (health checks)
-3. Run continuous searches for the specified duration
-4. Measure CE1 OSS service embedding latency separately
-5. Report detailed latency statistics and breakdowns
+The benchmark will perform the following steps:
+1. Generate a diverse pool of text queries.
+2. Measure baseline API latency (i.e. health checks).
+3. Run continuous searches for the specified duration.
+4. Measure NIM embedding latency separately.
+5. Report detailed latency statistics and breakdowns.
 
 ### 10 Million Embeddings Search Benchmark
 
-> **Legacy baseline:** The static figures below predate the source-built CE1
-> OSS backend. Re-run the command above to produce current CE1 OSS results.
-
-**Test Configuration:**
+**Test Configuration**:
 - **Collection Size**: 10,000,000 embeddings (256-dim)
-- **Index Type**: GPU_CAGRA
+- **Index Type**: `GPU_CAGRA`
 - **Query Pool**: 200 diverse text queries
 - **Test Duration**: 60 seconds
 - **Top-K**: 20 results per query
 - **Pattern**: Continuous (no delays between queries)
 
-**Results:**
+**Results**:
 
 | Metric | Value |
 |--------|-------|
-| **Total Searches** | 190 queries |
-| **Test Duration** | 60.2 seconds |
-| **Throughput** | **3.16 searches/second** |
-| **Min Latency** | 0.147 seconds |
-| **Avg Latency** | 0.317 seconds |
-| **Max Latency** | 0.464 seconds |
+| **Total Searches** | 1,527 queries |
+| **Test Duration** | 60 seconds |
+| **Throughput** | **25.45 searches/second** |
+| **Min Latency** | 0.029 seconds |
+| **Avg Latency** | 0.039 seconds |
+| **Max Latency** | 0.191 seconds |
 
 ### Latency Breakdown
 
 | Component | Avg Latency | Percentage |
 |-----------|-------------|------------|
-| **Total End-to-End** | 0.317 seconds | 100% |
-| **Milvus Search** | 0.305 seconds | 96.2% |
-| **Legacy Embedding Service** | 0.007 seconds | 2.2% |
-| **Network/API Overhead** | 0.004 seconds | 1.3% |
-| **Visual Search API Baseline** | 0.004 seconds | 1.3% |
+| **Total End-to-End** | 0.039 seconds | 100% |
+| **Milvus Search** | 0.018 seconds | 46% |
+| **Cosmos-embed NIM** | 0.019 seconds | 49% |
+| **Network/API Overhead** | 0.002 seconds | 5% |
 
 **Key Insights:**
 
-1. **Milvus GPU Search Dominates**: The GPU_CAGRA index search takes 96.2% of total latency (0.305s), which is expected for a 10M vector collection.
+1. **Dramatically improved with Milvus 2.6.4**: Search latency improved 8x compared to Milvus 2.4.4, with average latency dropping from 0.317s to 0.039s.
 
-2. **Embedding Generation Was Fast in the Legacy Run**: Re-measure text embedding latency with CE1 OSS before drawing a current performance conclusion.
+2. **Balanced latency distribution**: Milvus search (46%) and NIM embedding (49%) now contribute roughly equally to total latency, indicating well-balanced system performance.
 
-3. **Low API Overhead**: The visual search API adds minimal overhead (0.004s or 1.3%).
+3. **Low API Overhead**: The CDS API adds minimal overhead (0.002s or 5%).
 
-4. **Consistent Performance**: Latency variance is low (0.147s - 0.464s), with most queries completing in 0.2-0.4s range.
+4. **Consistent performance**: Latency variance is very low (0.029s-0.191s), with most queries completing under 50ms.
 
-5. **Sub-Second Response**: Average 317ms end-to-end latency provides good user experience for semantic search.
+5. **Sub-50ms response times**: The average end-to-end latency of 39ms provides excellent user experience for real-time semantic search.
 
 ### Query Performance Distribution
 
-Sample query latencies from the benchmark:
+The following are samples of query latencies from the benchmark:
 
 | Query | Count | Min (s) | Avg (s) | Max (s) |
 |-------|-------|---------|---------|---------|
-| waves lapping against a pier | 1 | 0.147 | 0.147 | 0.147 |
-| cargo ship entering harbor | 2 | 0.191 | 0.193 | 0.195 |
-| penguins waddling on ice | 2 | 0.195 | 0.198 | 0.201 |
-| street food vendor cooking | 5 | 0.197 | 0.321 | 0.404 |
-| chocolate melting in bowl | 3 | 0.382 | 0.397 | 0.409 |
-| loading clothes into washer | 1 | 0.464 | 0.464 | 0.464 |
+| koala sleeping on branch | 11 | 0.034 | 0.039 | 0.045 |
+| ice cream scooped into cone | 16 | 0.030 | 0.038 | 0.043 |
+| rowing machine exercise | 13 | 0.034 | 0.039 | 0.046 |
+| parrot speaking on perch | 16 | 0.032 | 0.039 | 0.046 |
+| drone inspecting wind turbine | 8 | 0.037 | 0.053 | 0.108 |
+| bear catching salmon in river | 6 | 0.036 | 0.039 | 0.043 |
 
-**Observations:**
-- Simple queries (e.g., "waves lapping") complete faster (~0.15s)
-- Complex queries (e.g., "loading clothes") take longer (~0.46s)
-- Repeated queries show consistent latency
-- Most queries complete in 0.2-0.4s range
+**Observations**:
+- All queries complete in under 50ms on average.
+- Latency variance is minimal (0.029s-0.191s range).
+- Repeated queries show highly consistent latency.
+- Complex queries occasionally spike to ~100ms but remain sub-200ms.
 
 ### Search Latency Optimization Opportunities
 
@@ -618,26 +606,28 @@ indexNode:
 
 ### GPU Memory Capacity
 
-The L40's 48GB VRAM can accommodate approximately:
-- **With 30GB allocated to Milvus**: ~25-30M vectors (256-dim) with GPU_CAGRA index
+The L40 GPU with 48GB of VRAM can accommodate the following (approximately):
+- **With 30GB allocated to Milvus**: ~25-30M vectors (256-dim) with `GPU_CAGRA` index
 - **Theoretical maximum**: ~40M vectors before requiring batch processing
 
 ### Distributed vs. Standalone
 
-**Standalone Mode (Current)**
+#### Standalone Mode (Current)
+
 - Simpler configuration
 - Lower overhead
 - Suitable for <30M vectors
 - Single point of failure
 - Limited by single GPU
 
-**Distributed Mode (Multi-node DataNode & IndexNode)**
-- Horizontal scaling by deploying multiple DataNode and IndexNode processes
-- Enables parallel data ingestion and simultaneous GPU index building across nodes
-- Higher throughput with multiple GPUs, as DataNode and IndexNode workloads are distributed
-- Built-in fault tolerance (node failures don't halt the cluster)
-- More complex cluster management and monitoring
-- Higher operational and infrastructure overhead, but supports >50M or 100M+ vectors and production-scale workloads
+#### Distributed Mode (Multi-node: DataNode and IndexNode)
+
+- Allows horizontal scaling by deploying multiple DataNode and IndexNode processes.
+- Enables parallel data ingestion and simultaneous GPU index building across nodes.
+- Allows higher throughput with multiple GPUs, as DataNode and IndexNode workloads are distributed.
+- Includes built-in fault tolerance, since node failures don't halt the cluster.
+- Includes more complex cluster management and monitoring.
+- Includes higher operational and infrastructure overhead, but supports >50M or 100M+ vectors and production-scale workloads.
 
 ## 5. Summary and Recommendations
 
@@ -645,35 +635,36 @@ The L40's 48GB VRAM can accommodate approximately:
 
 | Benchmark Type | Key Metric | Value | Notes |
 |---------------|------------|-------|-------|
-| **Bulk Ingestion** | Throughput | 23,845 vectors/s | 10M embeddings in 6.98 min |
-| **Video Ingestion** | Throughput | 18.84 videos/s | 1000 videos in 53 seconds |
-| **Search Latency** | Avg Response | 0.317 seconds | 10M collection, top-20 |
+| **Bulk Ingestion** | Throughput | 52,180 vectors/s | 10M embeddings in 3.19 min |
+| **Video Ingestion** | Throughput | 23.56 videos/s | 1000 videos in 42.4 seconds |
+| **Search Latency** | Avg Response | 0.039 seconds | 10M collection, top-20 |
 
 ### For Development/Testing
-- **Current configuration is optimal**
-- Focus on application development
-- LocalStack S3 is sufficient
+- **Current configuration is optimal.**
+- Focus on application development.
+- LocalStack S3 is sufficient.
 
 ### For Production Deployment
 
 1. **Immediate Actions**
-   - Switch to production S3 (AWS/MinIO cluster)
-   - Increase segment size to 4GB
-   - Increase concurrent tasks to 32
+   - Switch to production S3 (AWS/MinIO cluster).
+   - Increase segment size to 4GB.
+   - Increase concurrent tasks to 32.
 
 2. **Performance Tuning**
-   - Monitor GPU utilization during bulk imports
-   - Adjust `buildParallel` based on memory usage
-   - Tune read buffer sizes based on S3 latency
+   - Monitor GPU utilization during bulk imports.
+   - Adjust `buildParallel` based on memory usage.
+   - Tune read buffer sizes based on S3 latency.
 
 3. **Scaling Strategy**
-   - Standalone mode for <30M vectors
-   - Consider distributed mode for >50M vectors
-   - Plan for multiple L40 GPUs for >100M vectors
+   - Use standalone mode for <30M vectors.
+   - Consider using distributed mode for >50M vectors.
+   - Plan to use multiple L40 GPUs for >100M vectors.
 
 
 ---
 
-*Last Updated: October 24, 2025*  
-*Benchmark Version: 1.0*  
-*Configuration: milvus_l40_standalone_optimized.yaml*
+*Last Updated: February 14, 2026*  
+*Benchmark Version: 2.1*  
+*Software: Milvus 2.6.4-gpu, Cosmos-embed NIM 1.1.0 (with L40 support)*
+

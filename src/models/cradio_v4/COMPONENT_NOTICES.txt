@@ -1,0 +1,50 @@
+CVDS C-RADIOv4-H component notices
+
+Service source
+Copyright NVIDIA CORPORATION & AFFILIATES. Historical source and CVDS ownership
+are recorded in SOURCE_PROVENANCE.md. The container includes the actual service
+source under src/ and its source archive under provenance/. The NVIDIA-owned service source is licensed under the Apache License 2.0,
+included in LICENSE and in the service source archive.
+
+C-RADIOv4-H weights
+https://huggingface.co/nvidia/C-RADIOv4-H
+Revision 0057b339059c0b9e1b4ba996f975410ebbfdfcc8
+NVIDIA Open Model License Agreement (June 2024), retained in
+licenses/LICENSE-C-RADIO-v4-model.pdf. The pinned model card is retained at
+provenance/C-RADIOv4-H-README.md.
+
+C-RADIOv4-H-AV checkpoint and matching PCA
+https://huggingface.co/nvidia/C-RADIOv4-H-AV
+Revision 2d825817ef75b12d7f20e44fa21b555cca94d63c
+NVIDIA Open Model License Agreement (June 2024), retained in
+licenses/LICENSE-C-RADIO-v4-model.pdf. The pinned AV model card is retained at
+provenance/C-RADIOv4-H-AV-README.md.
+
+RADIO source
+https://github.com/NVlabs/RADIO
+Revision 4ffaf15d0ff48197c194e306772bdb5fb92db230
+Copyright (c) 2023-2024 NVIDIA CORPORATION & AFFILIATES.
+NVIDIA Source Code License; complete terms are retained in radio/LICENSE and
+provenance/radio-source.tar.gz. Section 3.3 limits non-NVIDIA users to
+non-commercial research/evaluation. Weight and source terms are distinct.
+
+SigLIP2-g text encoder and tokenizer
+https://huggingface.co/google/siglip2-giant-opt-patch16-384
+Revision a713301b217d38485fb2204c808367d10bc3cc40
+Apache License 2.0, retained in licenses/LICENSE-SigLIP2-Apache-2.0.txt and
+identified by the pinned model card in the model snapshot.
+
+Framework and dependencies
+The NVIDIA PyTorch 26.02 base has separate NVIDIA terms and retained base notices.
+Shared requirements-oss.txt records application pins; framework-versions.json
+records the inherited framework. Additional exact application source archives
+are retained under provenance/dependency-sources, with their original licenses
+inside each archive and URL, version, size and SHA256 in model-manifest.json.
+The included supplemental archives cover FastAPI, ftfy, huggingface-hub,
+open-clip-torch, sentencepiece, Starlette, timm, Transformers and uvicorn.
+This supplement is not a complete source/license inventory of the base image.
+
+Public model inputs and bundled source do not make every component OSI-approved
+open source. Public or commercial distribution requires the applicable source,
+weight, framework and dependency permissions and release reviews. Existing v3
+approvals do not establish v4 release approval.

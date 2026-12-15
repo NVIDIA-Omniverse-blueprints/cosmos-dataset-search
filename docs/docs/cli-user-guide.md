@@ -10,12 +10,14 @@ The CDS CLI provides comprehensive command-line tools for managing collections, 
 
 ### Installing the CLI
 
+Use the following command to install the CDS CLI:
+
 ```bash
 # Install CDS CLI with all required dependencies
 make install-cds-cli
 ```
 
-The CLI is available when the virtual environment is activated:
+The CDS CLI will be available when the virtual environment is activated:
 
 ```bash
 source .venv/bin/activate
@@ -30,11 +32,15 @@ Configure the CLI to connect to your CDS API endpoint. You can set up multiple p
 
 #### Configure Default Profile
 
+Use the following command to set up the default profile:
+
 ```bash
 cds config set
 ```
 
 #### Configure Named Profile
+
+The following commands demonstrate setting two different named profiles:
 
 ```bash
 # Configure a local deployment profile
@@ -46,7 +52,7 @@ cds config set --profile production
 
 ### Configuration File
 
-The CLI stores configuration at `~/.config/cds/config`:
+The CDS CLI stores configuration at `~/.config/cds/config`:
 
 ```ini
 [default]
@@ -69,9 +75,11 @@ cds collections list --profile local
 
 ## S3 Configuration for Data Ingestion
 
-CDS ingests data from S3-compatible storage (LocalStack, MinIO, AWS S3). Configure S3 access using one of these methods:
+CDS ingests data from S3-compatible storage (LocalStack, MinIO, AWS S3). Configure S3 access using one of the following methods:
 
 ### Option 1: Environment Variables (Quick Setup)
+
+The following command configures S3 credentials for ingestion using environment variables:
 
 ```bash
 export AWS_ACCESS_KEY_ID=test
@@ -84,24 +92,25 @@ cds ingest files s3://bucket/videos/ --collection-id <ID> --extensions .mp4
 
 ### Option 2: AWS Profile (Multiple S3 Endpoints)
 
-Create two configuration files:
+This method requires two configuration files:
 
-**`~/.aws/credentials`** - Access keys:
-```ini
-[cds-s3]
-aws_access_key_id = test
-aws_secret_access_key = test
-```
+* `~/.aws/credentials`: Sets access keys
 
-**`~/.aws/config`** - Endpoint URL (**required** for non-AWS S3 like localstack/minio):
+  ```ini
+  [cds-s3]
+  aws_access_key_id = test
+  aws_secret_access_key = test
+  ```
 
-```ini
-[profile cds-s3]
-endpoint_url = http://localstack:4566
-region = us-east-1
-```
+* `~/.aws/config`: Sets the endpoint URL. This is required for non-AWS S3 configurations (e.g. `localstack/minio`).
 
-For ingestion from AWS S3, your environment variables should look like:
+  ```ini
+  [profile cds-s3]
+  endpoint_url = http://localstack:4566
+  region = us-east-1
+  ```
+
+For ingestion from AWS S3, your environment variables should look like the following:
 
 ```bash
 export AWS_ACCESS_KEY_ID=xxxxxxxxxxxxxxxx
@@ -110,23 +119,26 @@ export AWS_DEFAULT_REGION=us-east-2
 # Do not set AWS_ENDPOINT_URL when using AWS S3 (only needed for LocalStack/MinIO)
 ```
 
-Or, set up a profile in your AWS credentials/config files:
+Alternatively, you can set up a profile in your AWS credentials/config files:
 
-**`~/.aws/credentials`**:
-```ini
-[cds-s3-aws]
-aws_access_key_id = xxxxxxxxxxxxxx
-aws_secret_access_key = xxxxxxxxxxxxxxxxxxxx
-aws_session_token = xxxxxxxxxxxxxxxxxxxxxxxxxxxxx # Not necessary for Permanent keys
-```
+* `~/.aws/credentials`: Sets access keys
 
-**`~/.aws/config`**:
-```ini
-[profile cds-s3-aws]
-region = us-east-2
-```
+  ```ini
+  [cds-s3-aws]
+  aws_access_key_id = xxxxxxxxxxxxxx
+  aws_secret_access_key = xxxxxxxxxxxxxxxxxxxx
+  aws_session_token = xxxxxxxxxxxxxxxxxxxxxxxxxxxxx # Not necessary for Permanent keys
+  ```
 
-Then run ingestion with:
+* `~/.aws/config`: Sets the region
+
+  ```ini
+  [profile cds-s3-aws]
+  region = us-east-2
+  ```
+
+Then, run ingestion with the following command:
+
 ```bash
 cds ingest files s3://<bucket>/videos/ \
   --collection-id <ID> \
@@ -134,10 +146,13 @@ cds ingest files s3://<bucket>/videos/ \
   --s3-profile cds-s3-aws
 ```
 
-**Note**: Do *not* set `AWS_ENDPOINT_URL` when using AWS S3.
+:::{note}
+Do not set `AWS_ENDPOINT_URL` when using AWS S3.
+:::
 
 
-Then use with `--s3-profile`:
+Then, use with `--s3-profile` as follows:
+
 ```bash
 cds ingest files s3://bucket/videos/ \
   --collection-id <ID> \
@@ -145,10 +160,10 @@ cds ingest files s3://bucket/videos/ \
   --s3-profile cds-s3
 ```
 
-**Key Notes:**
-- Always use `s3://` URIs (not presigned URLs)
-- For LocalStack, default endpoint is `http://localhost:4566`
-- Profile name format differs: `[cds-s3]` in credentials, `[profile cds-s3]` in config
+**Key Notes**:
+- Always use `s3://` URIs (not presigned URLs).
+- For LocalStack, the default endpoint is `http://localhost:4566`.
+- The profile name format differs between `~/.aws/credentials` and `~/.aws/config`: `[cds-s3]` in credentials, `[profile cds-s3]` in config.
 
 ## Managing Pipelines
 
@@ -160,7 +175,8 @@ List all pipelines available for creating collections:
 cds pipelines list
 ```
 
-**Example output**:
+The following is an example output:
+
 ```json
 {
   "pipelines": [
@@ -173,13 +189,13 @@ cds pipelines list
 }
 ```
 
-**With verbose output** (shows full pipeline configuration):
+To list all pipelines with verbose output, use the `--verbose` flag:
 
 ```bash
 cds pipelines list --verbose
 ```
 
-This shows the complete pipeline configuration including all components, connections, and initialization parameters.
+This will output the complete pipeline configuration, including all components, connections, and initialization parameters.
 
 ### Using Different Profiles
 
@@ -192,11 +208,23 @@ cds pipelines list --profile production
 
 ### Create a Collection
 
-Create a new collection for storing and searching videos:
+Use the `collections create` command to create a new collection for storing and searching videos:
 
 ```bash
 cds collections create --pipeline cosmos_video_search_milvus --name "My Video Collection"
 ```
+
+Without `--config-yaml`, the CLI uses the API's selected vector backend defaults:
+LanceDB uses `IVF_FLAT`, while Milvus selects its automatic index. The pipeline
+name can retain its legacy `_milvus` suffix when the deployment uses LanceDB.
+Milvus GPU indexes and collection properties must be requested explicitly;
+the CLI no longer sends them to every backend. Existing collections are unchanged.
+
+**Migration note:** New Milvus collections created with the CLI defaults no
+longer use `GPU_CAGRA`. This can change indexing and search performance for
+existing CLI workflows. To retain the previous GPU index settings, use the
+[complete Milvus GPU configuration](#preserve-the-previous-milvus-gpu-configuration)
+below when creating a collection.
 
 **Example output**:
 ```json
@@ -205,7 +233,7 @@ cds collections create --pipeline cosmos_video_search_milvus --name "My Video Co
     "pipeline": "cosmos_video_search_milvus",
     "name": "My Video Collection",
     "tags": {
-      "default_index": "GPU_CAGRA"
+      "storage-secrets": "local-env"
     },
     "init_params": null,
     "cameras": "camera_front_wide_120fov",
@@ -215,9 +243,13 @@ cds collections create --pipeline cosmos_video_search_milvus --name "My Video Co
 }
 ```
 
-**Note the collection ID** (`a7a5f9d38_078e_49ec_872e_a97a3277db69`) - you'll need this for ingestion and search.
+Take note of the collection ID (e.g. `a7a5f9d38_078e_49ec_872e_a97a3277db69`). You will need this for ingestion and search.
 
 **Advanced: Override index type**:
+
+Use a type supported by the deployment's backend. For example, `GPU_CAGRA`
+requires Milvus with GPU support; LanceDB accepts `FLAT` or `IVF_FLAT`.
+`--index-type` takes precedence over `CVDS_INDEX_TYPE`.
 
 ```bash
 cds collections create \
@@ -226,7 +258,26 @@ cds collections create \
   --index-type GPU_CAGRA
 ```
 
-**Advanced: Use custom configuration**:
+#### Preserve the previous Milvus GPU configuration
+
+On a GPU-enabled Milvus deployment, the included
+`src/visual_search/client/cosmos_video.yaml` preset retains the previous CLI
+defaults: `GPU_CAGRA`, its graph/build parameters, device caching,
+`adapt_for_cpu: "true"`, and `mmap.enabled: true`. Run from the repository root:
+
+```bash
+cds collections create \
+  --pipeline cosmos_video_search_milvus \
+  --name "Milvus GPU Collection" \
+  --config-yaml src/visual_search/client/cosmos_video.yaml
+```
+
+Copy and customize the preset if your workflow uses different storage tags or
+metadata fields. Setting only `--index-type GPU_CAGRA` selects the index type;
+it does not restore the previous build parameters or collection properties.
+This preset is Milvus-only and must not be used with LanceDB.
+
+**Advanced: Use a custom configuration**:
 
 ```bash
 # Create a config file with custom settings
@@ -249,7 +300,7 @@ cds collections create \
 
 ### List Collections
 
-List all collections in your deployment:
+Use the `collections list` command to list all collections in your deployment:
 
 ```bash
 cds collections list
@@ -263,7 +314,7 @@ cds collections list
       "pipeline": "cosmos_video_search_milvus",
       "name": "My Video Collection",
       "tags": {
-        "default_index": "GPU_CAGRA"
+        "storage-secrets": "local-env"
       },
       "init_params": null,
       "cameras": "camera_front_wide_120fov",
@@ -276,7 +327,7 @@ cds collections list
 
 ### Get Collection Details
 
-Get detailed information about a specific collection:
+Use the `collections get` command to get detailed information about a specific collection:
 
 ```bash
 cds collections get a87235cc0_7a76_493a_8610_72080629baeb
@@ -289,8 +340,8 @@ cds collections get a87235cc0_7a76_493a_8610_72080629baeb
     "pipeline": "cosmos_video_search_milvus",
     "name": "My Video Collection",
     "tags": {
-      "storage-template": "s3://my-video-bucket/msrvtt-videos/{{filename}}",
-      "storage-secrets": "my-video-bucket-secrets-videos"
+      "storage-template": "s3://your-cds-bucket/msrvtt-videos/{{filename}}",
+      "storage-secrets": "your-cds-bucket-secrets-videos"
     },
     "init_params": null,
     "cameras": "camera_front_wide_120fov",
@@ -301,17 +352,22 @@ cds collections get a87235cc0_7a76_493a_8610_72080629baeb
 }
 ```
 
-The `total_documents_count` shows how many videos have been ingested.
+The `total_documents_count` value shows how many videos have been ingested.
 
 ### Delete a Collection
 
-**Warning**: This is irreversible! All videos and embeddings will be permanently deleted.
+Use the `collections delete` command to delete a collection.
+
+:::{warning}
+This action is irreversible! All videos and embeddings will be permanently deleted.
+:::
 
 ```bash
 cds collections delete a7a5f9d38_078e_49ec_872e_a97a3277db69
 ```
 
-**Example output**:
+The following is an example output:
+
 ```json
 {
   "message": "Collection a7a5f9d38_078e_49ec_872e_a97a3277db69 deleted successfully.",
@@ -324,25 +380,26 @@ cds collections delete a7a5f9d38_078e_49ec_872e_a97a3277db69
 
 ### Ingest Videos from S3
 
-Ingest video files from an S3 bucket into a collection:
+Use the `ingest files` command to ingest video files from an S3 bucket into a collection:
 
 ```bash
 cds ingest files s3://my-bucket/videos/ \
   --collection-id a87235cc0_7a76_493a_8610_72080629baeb \
-  --extensions mp4 \
+  --extensions .mp4 \
   --num-workers 3 \
   --limit 10
 ```
 
 **Parameters**:
-- `s3://my-bucket/videos/` - S3 path containing videos
-- `--collection-id` - Collection UUID (from `cds collections create`)
-- `--extensions` - File extensions to ingest (mp4 for videos)
-- `--num-workers` - Number of parallel workers (default: 1)
-- `--limit` - Maximum number of files to ingest (optional)
+- `s3://my-bucket/videos/`: The S3 path containing videos
+- `--collection-id`: The collection UUID (from `cds collections create`)
+- `--extensions`: The file extensions to ingest (use `mp4` for videos)
+- `--num-workers`: The number of parallel workers (default: 1)
+- `--limit`: The maximum number of files to ingest (optional)
 
-**Example output**:
-```
+The following is example output:
+
+```bash
 INFO:root:Loading profile default
 2025-10-17 13:00:45,409 INFO worker.py:1951 -- Started a local Ray instance.
 [13:00:45] 🧠 Spawned 3 file batch processors.
@@ -357,7 +414,7 @@ INFO:root:Loading profile default
            Processed 5 files successfully
 ```
 
-**Status code 200** means successful ingestion!
+A `Status code 200` response indicates that ingestion was successful.
 
 **Using S3 profiles** (required for AWS S3 access):
 
@@ -368,16 +425,17 @@ aws configure set aws_secret_access_key YOUR_SECRET --profile cds-s3-aws
 aws configure set region us-east-2 --profile cds-s3-aws
 
 # Ingest videos from S3
-cds ingest files s3://my-video-bucket/msrvtt-videos/ \
+cds ingest files s3://your-cds-bucket/msrvtt-videos/ \
   --collection-id d5aa2e3d_7421_4f42_911d_1a681c43d760 \
-  --extensions mp4 \
+  --extensions .mp4 \
   --s3-profile cds-s3-aws \
   --limit 3 \
   --num-workers 2
 ```
 
 **Verified output** (from actual test):
-```
+
+```bash
 INFO:root:Loading profile default
 2025-10-17 19:23:49,612 INFO worker.py:1951 -- Started a local Ray instance.
 [19:23:50] 🧠 Spawned 2 file batch processors.
@@ -393,16 +451,16 @@ INFO:root:Loading profile default
 200: 3
 ```
 
-**Status code 200 = Success!** All 3 videos ingested successfully.
+A `Status code 200` response indicates that ingestion was successful.
 
 ### Ingest Precomputed Embeddings
 
 If you have precomputed embeddings in Parquet format, you can bulk insert them directly.
 
 **Parquet Requirements**:
-- Must have `id` field (string) - document identifier
-- Must have `embedding` field (list of 256 floats) - vector embeddings
-- Can include additional metadata fields
+- Must have `id` field (string), as a document identifier.
+- Must have `embeddings` field (list of 256 floats), for vector embeddings (or specify a custom column name with `--embeddings-col`).
+- Can include additional metadata fields.
 
 **Configure AWS profile**:
 ```bash
@@ -415,7 +473,7 @@ aws configure set region us-east-2 --profile cds-s3-aws
 
 > **⚠️ Important Requirements**:
 > 1. The parquet file **must be in the same S3 bucket that Milvus is configured to use** (check your `milvus-values.yaml` for `externalS3.bucketName`)
-> 2. The parquet file should **only contain columns defined in the collection schema** (typically `id` and `embedding`)
+> 2. The parquet file should **only contain columns defined in the collection schema** (typically `id` and `embeddings`)
 > 3. For metadata fields, they must be formatted using Milvus's `$meta` column format (not supported via `--metadata-cols` parameter)
 
 ```bash
@@ -426,21 +484,23 @@ aws s3 cp s3://your-source-bucket/embeddings.parquet s3://my-milvus-bucket/embed
 
 # Then ingest (without metadata columns)
 cds ingest embeddings \
-  --parquet-dataset s3://my-video-bucket/milvus_embeddings.parquet \
+  --parquet-dataset s3://your-cds-bucket/milvus_embeddings.parquet \
   --collection-id a68495826_0c1d_4de4_8cdd_9e309d876ad7 \
   --id-cols id \
-  --embeddings-col embedding \
+  --embeddings-col embeddings \
   --s3-profile cds-s3-aws
 ```
 
-**Parameters**:
-- `--parquet-dataset` - S3 path to parquet file(s) (must be in Milvus's configured bucket)
-- `--id-cols` - Columns to generate document IDs from (required)
-- `--embeddings-col` - Column containing embedding vectors (default: "embeddings")
-- `--s3-profile` - AWS profile with S3 credentials
+The `ingest embeddings` command has the following parameters:
 
-**Verified output** (from actual test):
-```
+- `--parquet-dataset`: The S3 path to parquet file(s) (must be in the Milvus configured bucket)
+- `--id-cols`: The columns to generate document IDs from (required)
+- `--embeddings-col`: The column containing embedding vectors (default: "embeddings")
+- `--s3-profile`: The AWS profile with S3 credentials
+
+The following is an example output:
+
+```bash
 INFO:root:Loading profile default
 2025-10-19 00:56:17,410 INFO worker.py:1951 -- Started a local Ray instance.
 [00:56:17] 🧠 Spawned 1 parquet batch processors.
@@ -456,15 +516,25 @@ INFO:root:Loading profile default
 202: 1
 ```
 
-**Status code 202 = Accepted!** The bulk insert job was queued successfully and will be processed asynchronously.
+A `Status code 202` response indicates that the bulk insert job was queued successfully and will be processed asynchronously.
 
-**Verify job completion**:
+#### Verify Job Completion
 
-Since 202 means the job was accepted (not completed), verify it succeeded:
+Since a 202 response indicates the job was accepted (not completed), use the following commands to verify bulk insert job completion succeeded:
 
+**Docker Compose:**
+```bash
+# Check job status for your collection (adjust endpoint as needed)
+curl "http://localhost:8888/api/v1/jobs?collection_name=<your-collection-id>" | jq
+
+# Verify documents were inserted
+cds collections get --collection-id <your-collection-id>
+```
+
+**Kubernetes:**
 ```bash
 # Get the API endpoint
-VS_API=$(kubectl get ingress simple-ingress -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+VS_API=$(docker exec cds-deployment bash -c "kubectl get ingress simple-ingress -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'")
 
 # Check job status for your collection
 curl -k "https://$VS_API/api/v1/jobs?collection_name=<your-collection-id>" | jq
@@ -473,11 +543,12 @@ curl -k "https://$VS_API/api/v1/jobs?collection_name=<your-collection-id>" | jq
 cds collections get --collection-id <your-collection-id>
 ```
 
-Look for `"status": "completed"` and `"progress": 100` in the job status, and verify `total_documents_count` > 0 in the collection info.
+Look for `"status": "completed"` and `"progress": 100` in the job status, and verify `total_documents_count` > 0 in the collection info. 
 
 ### Monitoring Ingestion Progress
 
-The CLI shows real-time progress with:
+The CLI provides real-time progress monitoring with the following:
+
 - Progress bar for files processed
 - Status codes breakdown (200 = success, 500 = error)
 - Time elapsed and remaining
@@ -487,7 +558,7 @@ The CLI shows real-time progress with:
 
 ### Text-to-Video Search
 
-Search for videos using natural language queries:
+Use the `search` command to search for videos using natural language queries:
 
 ```bash
 cds search \
@@ -496,57 +567,82 @@ cds search \
   --top-k 3
 ```
 
+:::{note}
+This example shows `asset_url: null` because the collection was not configured with S3 storage secrets. To enable asset URLs, configure the collection with `storage-template` and `storage-secrets` (refer to the [Managing Secrets](#managing-secrets) section for more details).
+:::
+
 **Example output**:
-```json
+
+```
 {
   "retrievals": [
     {
-      "id": "290c3a15d90ccf7fd3ffe5d921150bd7e4da6ae555eea37e2e199a83400b22c7",
+      "id": "246d908df260e456a1fd9f84d1a453fd39fb8398b95527fc87ad4fce55960120",
       "metadata": {
-        "filename": "video7020.mp4",
-        "source_id": "04bccb4352ab07cb7a1589c1e578fd464d36b53aff84ffed2868f6ce5ba8a5eb",
-        "indexed_at": "2025-10-18T02:23:51.088094",
-        "source_url": "https://s3.us-east-2.amazonaws.com/my-video-bucket/msrvtt-videos/video7020.mp4?..."
+        "filename": "video7116.mp4",
+        "video_id": "video7116",
+        "source_id": "57b29b3afa4f55a212603214512e76ce03ebf158d95c5238189641a62a23fbc3",
+        "indexed_at": "2025-11-06T06:32:01.066801",
+        "source_url": "https://s3.us-east-2.amazonaws.com/cds-test/msrvtt-videos/video7116.mp4"
       },
-      "collection_id": "d5aa2e3d_7421_4f42_911d_1a681c43d760",
+      "collection_id": "a0c33b709_4ecf_4adc_b55d_98d06d8fcc61",
       "asset_url": null,
-      "score": -0.0023960545659065247,
+      "score": 0.4250869154930115,
       "content": "",
       "mime_type": "video/mp4",
       "embedding": null
     },
     {
-      "id": "5bc56113b11afadbea853e0010dbf593c63290451beab5669bbd76ccbeb39d7a",
+      "id": "93c350045ea09ad394a55e057a13909cf22b646e1736579f309f6f9099a0db96",
       "metadata": {
-        "filename": "video7024.mp4",
-        "indexed_at": "2025-10-18T02:23:51.887275",
-        ...
+        "filename": "video7236.mp4",
+        "video_id": "video7236",
+        "source_id": "03abeacb0712f7bb694056f33c13d2ce702186eb9e5e6ea6388ec8fc8540b6ad",
+        "indexed_at": "2025-11-06T06:32:29.379455",
+        "source_url": "https://s3.us-east-2.amazonaws.com/cds-test/msrvtt-videos/video7236.mp4"
       },
-      "score": -0.024522194638848305,
-      ...
+      "collection_id": "a0c33b709_4ecf_4adc_b55d_98d06d8fcc61",
+      "asset_url": null,
+      "score": 0.2117658108472824,
+      "content": "",
+      "mime_type": "video/mp4",
+      "embedding": null
     },
     {
-      "id": "b746f10ca6800c1f1e004354dfe089cae50bec438e7757323c1478324ce22792",
+      "id": "fd6a3c4c83095f611f2a4039ce90de093b2248d6313f074cbc1b2053471b9d6b",
       "metadata": {
-        "filename": "video7021.mp4",
-        ...
+        "filename": "video7028.mp4",
+        "video_id": "video7028",
+        "source_id": "632cc17ba6951d59780434b53c9fcee14e88a89b39d2ee19d86f7bd25e4c4f59",
+        "indexed_at": "2025-11-06T06:31:55.866553",
+        "source_url": "https://s3.us-east-2.amazonaws.com/cds-test/msrvtt-videos//video7028.mp4"
       },
-      "score": -0.03927513211965561,
-      ...
+      "collection_id": "a0c33b709_4ecf_4adc_b55d_98d06d8fcc61",
+      "asset_url": null,
+      "score": 0.20522025227546692,
+      "content": "",
+      "mime_type": "video/mp4",
+      "embedding": null
     }
   ]
 }
 ```
 
 **Understanding the results**:
-- `score` - Similarity score (higher is better)
-- `asset_url` - Presigned S3 URL to download/view the video
-- `metadata` - Associated metadata (filename, timestamps, etc.)
-- Results are sorted by score (most relevant first)
+- `score`: Similarity score based on cosine similarity between query and video embeddings
+  - Range: 0.0 to 1.0 (higher values indicate better matches)
+  - Typical values: 0.2-0.6 for relevant matches, >0.4 for strong matches
+  - Results are automatically sorted by score (most relevant first)
+- `asset_url`: Presigned S3 URL to download/view the video (or `null`)
+  - **Contains generated presigned URL when**: Collection has `storage-template` and `storage-secrets` configured (refer to the [Managing Secrets](#managing-secrets) section for more details).
+  - **Returns `null` when**:
+    - Collection missing `storage-template` or `storage-secrets` configuration
+    - Search called with `--generate-asset-url false` (faster for large result sets)
+- `metadata`: Associated metadata (filename, timestamps, etc.)
 
 ### Search Multiple Collections
 
-Search across multiple collections at once:
+Pass multiple collection IDs to the `search` command to search across multiple collections at once:
 
 ```bash
 cds search \
@@ -555,11 +651,13 @@ cds search \
   --top-k 5
 ```
 
-**Results are merged** from all specified collections and ranked by score. Each result includes the `collection_id` field showing which collection it came from.
+The results are merged from all specified collections and ranked by score. Each result includes the `collection_id` field indicating which collection it came from.
 
 ### Search Options
 
-**Disable asset URL generation** (faster for large result sets):
+#### Disable Asset URL Generation
+
+This method is faster for large result sets or when URLs not needed:
 
 ```bash
 cds search \
@@ -568,9 +666,10 @@ cds search \
   --generate-asset-url false
 ```
 
+Setting `--generate-asset-url false` returns `asset_url: null` in results, reducing query latency by skipping presigned URL generation.
+
 **Use different profile**:
 
-First configure the profile:
 ```bash
 # Configure production profile
 cds config set --profile production
@@ -578,6 +677,7 @@ cds config set --profile production
 ```
 
 Then use it for commands:
+
 ```bash
 cds search \
   --collection-ids d5aa2e3d_7421_4f42_911d_1a681c43d760 \
@@ -586,35 +686,69 @@ cds search \
   --profile production
 ```
 
-**Note**: The output will show `INFO:root:Loading profile production` confirming the correct profile is being used.
+:::{note}
+The output will show `INFO:root:Loading profile production` confirming the correct profile is being used.
+:::
 
 ## Managing Secrets
 
-**Note**: The secrets API endpoint is not implemented in this version. Use Kubernetes secrets directly for S3 credentials instead.
+:::{note}
+The `secrets` API endpoint is not implemented in this version. For S3 credentials, use the appropriate method for your deployment.
+:::
 
-For Kubernetes deployments, add each storage Secret name to `secretAccess.allowedNames` in the visual-search Helm values and apply the values before using it. The application can only `get` explicitly allowed names; an empty list grants no Secret API access. Creating a Secret with `kubectl` does not add it to this allowlist. See [storage Secret access](aws-eks-deployment.md#storage-secret-access).
+### Create Secret for S3 Access
 
-### Create Kubernetes Secret for S3 Access
+For collections that need S3 access:
 
-For collections that need S3 access, create a Kubernetes secret:
+**Docker Compose:**
+
+Set environment variables in your `docker-compose.yaml` or pass them at runtime:
+
+```bash
+# Option 1: Add to docker-compose.yaml environment section
+# services:
+#   visual-search:
+#     environment:
+#       - AWS_ACCESS_KEY_ID=AKIA...
+#       - AWS_SECRET_ACCESS_KEY=secret...
+#       - AWS_DEFAULT_REGION=us-east-2
+
+# Option 2: Use environment variables or AWS profiles on host
+# The container can access credentials via volume mounts
+```
+
+**Kubernetes:**
+
+Create a Kubernetes secret:
 
 ```bash
 # Create secret with AWS credentials
-docker exec cds-deployment kubectl create secret generic my-s3-creds \
+docker exec cds-deployment bash -c "kubectl create secret generic my-s3-creds \
   --from-literal=aws_access_key_id=AKIA... \
   --from-literal=aws_secret_access_key=secret... \
-  --from-literal=aws_region=us-east-2
+  --from-literal=aws_region=us-east-2"
 ```
 
-### List Kubernetes Secrets
+### List Secrets
+
+**Docker Compose:**
 
 ```bash
-docker exec cds-deployment kubectl get secrets
+# Check environment variables in container
+docker exec visual-search env | grep AWS
+```
+
+**Kubernetes:**
+
+```bash
+docker exec cds-deployment bash -c "kubectl get secrets"
 ```
 
 ### Use Secret in Collection
 
-When creating a collection that references S3 videos:
+Use the `collections create` command to create a collection that references S3 videos:
+
+**Kubernetes only** (Docker Compose uses environment variables directly):
 
 ```bash
 cds collections create --pipeline cosmos_video_search_milvus \
@@ -633,17 +767,18 @@ tags:
 For ingesting large numbers of videos, increase workers for parallel processing:
 
 ```bash
-cds ingest files s3://my-video-bucket/msrvtt-videos/ \
+cds ingest files s3://your-cds-bucket/msrvtt-videos/ \
   --collection-id a9fab0958_1079_412e_b7b8_d863fcecccae \
-  --extensions mp4 \
+  --extensions .mp4 \
   --num-workers 10 \
   --batch-size 5 \
   --limit 30 \
   --s3-profile cds-s3-aws
 ```
 
-**Verified output** (30 videos in 4 seconds):
-```
+**Verified output** (30 videos in 4 seconds on NVIDIA H100):
+
+```bash
 INFO:root:Loading profile default
 [19:53:23] 🧠 Spawned 10 file batch processors.
 
@@ -659,40 +794,44 @@ INFO:root:Loading profile default
 ```
 
 **Performance tips**:
-- More workers = faster ingestion (10 workers processed 30 videos in 4 seconds)
-- Optimal workers: 3-10 depending on your deployment size
-- Use `--limit` for testing before full ingestion
-- Batch size affects API request grouping (default: 1)
+- More workers will increase ingestion speed (10 workers processed 30 videos in 4 seconds on H100).
+- The optimal number of workers is 3-10, depending on your deployment size.
+- Use the `--limit` parameter for testing before full ingestion.
+- Batch size affects API request grouping (default: 1).
+
+> **Note**: For detailed performance benchmarks, optimization strategies, and hardware specifications, see [Performance Benchmarks](performance.md).
 
 ### Output Logging
 
-Log ingestion results to CSV for analysis:
+Use the `--output-log` parameter to log ingestion results to a CSV file for analysis:
 
 ```bash
-cds ingest files s3://my-video-bucket/msrvtt-videos/ \
+cds ingest files s3://your-cds-bucket/msrvtt-videos/ \
   --collection-id a9fab0958_1079_412e_b7b8_d863fcecccae \
-  --extensions mp4 \
+  --extensions .mp4 \
   --limit 10 \
   --num-workers 3 \
   --s3-profile cds-s3-aws \
   --output-log ~/ingestion-results.csv
 ```
 
-**Output shows**:
-```
+The console output will report where the log file is being written:
+
+```bash
 📖 Logging responses in /home/user/ingestion-results.csv
 ```
 
-**CSV file contents**:
-```csv
+The following is an example of the CSV file contents:
+
+```bash
 file,status
-s3://my-video-bucket/msrvtt-videos/video7020.mp4,200
-s3://my-video-bucket/msrvtt-videos/video7024.mp4,200
-s3://my-video-bucket/msrvtt-videos/video7021.mp4,200
+s3://your-cds-bucket/msrvtt-videos/video7020.mp4,200
+s3://your-cds-bucket/msrvtt-videos/video7024.mp4,200
+s3://your-cds-bucket/msrvtt-videos/video7021.mp4,200
 ...
 ```
 
-Each row shows the file path and HTTP status code (200 = success).
+Each row contains the file path and HTTP status code (a 200 value indicates success).
 
 ## CLI Command Reference
 
@@ -712,16 +851,19 @@ cds collections get COLLECTION_ID [--profile PROFILE]
 cds collections delete COLLECTION_ID [--profile PROFILE]
 
 # Ingestion
-cds ingest files S3_PATH --collection-id ID --extensions mp4 [options]
+cds ingest files S3_PATH --collection-id ID --extensions .mp4 [options]
 cds ingest embeddings --parquet-dataset S3_PATH --collection-id ID --id-cols COLS [options]
 
 # Search
 cds search --collection-ids ID --text-query "TEXT" --top-k K [options]
 
-# Secrets (use kubectl directly)
-docker exec cds-deployment kubectl create secret generic NAME --from-literal=key=value
-docker exec cds-deployment kubectl get secrets
-docker exec cds-deployment kubectl delete secret NAME
+# Secrets
+# Docker Compose:
+docker exec visual-search env | grep AWS
+# Kubernetes:
+docker exec cds-deployment bash -c "kubectl create secret generic NAME --from-literal=key=value"
+docker exec cds-deployment bash -c "kubectl get secrets"
+docker exec cds-deployment bash -c "kubectl delete secret NAME"
 ```
 
 ## Troubleshooting
@@ -737,7 +879,7 @@ cds config set --profile xyz
 
 **Issue**: `Collection not found`
 
-**Solution**: List collections to verify the ID:
+**Solution**: List the collections to verify the ID:
 ```bash
 cds collections list
 ```
@@ -752,13 +894,15 @@ aws s3 ls s3://your-bucket/  # Test AWS credentials work
 **Issue**: `Status code 500` during ingestion
 
 **Solution**: Check:
-- Video format is supported (MP4 recommended)
+- Video format is supported by [PyNvVideoCodec](https://developer.nvidia.com/pynvvideocodec)
 - Videos are accessible from S3
-- Visual search service logs: `docker exec kubectl logs deployment/visual-search`
+- CDS service logs:
+  - Docker Compose: `docker logs visual-search`
+  - Kubernetes: `docker exec cds-deployment bash -c "kubectl logs deployment/visual-search --tail=100"`
 
 ### Getting Help
 
-Run `cds --help` for command overview, or `cds <command> --help` for detailed command information:
+Run `cds --help` for command overview or `cds <command> --help` for detailed command information:
 
 ```bash
 cds --help
@@ -768,7 +912,7 @@ cds ingest files --help
 
 ## Related Documentation
 
-- [User Guide Overview](user-guide.md) - Main user guide
-- [API Reference](api_reference.md) - REST API documentation
-- [Docker Compose Troubleshooting](troubleshooting-docker-compose.md)
-- [Kubernetes Troubleshooting](troubleshooting-kubernetes.md)
+- [User Guide Overview](user-guide.md): The main user guide
+- [API Reference](api-reference.rst): The REST API documentation
+- [Docker Compose Troubleshooting](troubleshooting-docker-compose.md): Troubleshooting guide for Docker Compose
+- [Kubernetes Troubleshooting](troubleshooting-kubernetes.md): Troubleshooting guide for Kubernetes

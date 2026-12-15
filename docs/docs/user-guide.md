@@ -1,34 +1,11 @@
 # CDS User Guide
 
-After successfully deploying CDS, use the CLI or REST API depending on your workflow.
-
-## Interaction Methods
-
-CDS provides two ways to interact with the system:
-
-1. **Command Line Interface (CLI)** - Built on top of the REST API, offering a simplified interface for common tasks including collection management, ingestion, and search
-2. **REST API** - Direct programmatic access via HTTP/curl for custom integrations
+Use the REST API for search, ingestion, collection management and curation. The CLI supports common collection, ingestion and search operations.
 
 ## Getting Started
 
-These user guides are the recommended next steps after a successful deployment.
+1. Follow the [REST API User Guide](api-user-guide.md) to create a collection, ingest data and run a first search.
+2. Use the [API overview](api-overview.md) to find caption search, refinement, adaptive search and curation workflows.
+3. Use the [CLI User Guide](cli-user-guide.md) for supported command-line operations.
 
-Choose the interface that best fits your workflow:
-
-### Command Line Interface
-
-Simplified command-line tools for collection management, ingestion, and search operations.
-
-**[CLI User Guide](cli-user-guide.md)**
-
-### REST API
-
-Direct programmatic access via HTTP for custom integrations. Interactive API docs available at `http://localhost:8888/v1/docs`
-
-**[API User Guide](api-user-guide.md)**
-
-## Full Documentation
-
-For comprehensive documentation including deployment guides, configuration options, API references, troubleshooting, and more, see:
-
-**[Complete Documentation Index](documentation.md)**
+Interactive API documentation is available at `http://localhost:8888/v1/docs`.

@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Explicit Qwen3 opt-in; requires Docker Compose >= 2.24.4.
+# Use the public vLLM image inherited from the base Compose service:
+# CAPTION_EMBED_PROVIDER=qwen3 deploy/standalone/compose.sh up -d.
+# With Docker Compose directly, layer this after docker-compose.build.yml.
+
+x-qwen-client: &qwen-client
+  CAPTION_EMBED_PROVIDER: qwen3
+  CAPTION_EMBED_MODEL: ${CAPTION_EMBED_MODEL:-qwen3-embedding}
+  CAPTION_EMBED_NIM_URL: ${CAPTION_EMBED_NIM_URL:-http://caption-embedding-nim:8000}
+  CAPTION_EMBED_DIM: ${CAPTION_EMBED_DIM:-4096}
+  CAPTION_EMBED_ENDPOINT_PATH: ${CAPTION_EMBED_ENDPOINT_PATH:-/v1/embeddings}
+  CAPTION_EMBED_HEALTH_PATH: ${CAPTION_EMBED_HEALTH_PATH:-/health}
+  CAPTION_EMBED_REQUEST_FORMAT: ${CAPTION_EMBED_REQUEST_FORMAT:-openai}
+  CAPTION_EMBED_EMBEDDING_TYPE: ${CAPTION_EMBED_EMBEDDING_TYPE:-}
+  CAPTION_EMBED_MODALITY: ${CAPTION_EMBED_MODALITY:-}
+  CAPTION_EMBED_QUERY_INPUT_TYPE: ${CAPTION_EMBED_QUERY_INPUT_TYPE:-}
+  CAPTION_EMBED_PASSAGE_INPUT_TYPE: ${CAPTION_EMBED_PASSAGE_INPUT_TYPE:-}
+  CAPTION_EMBED_QUERY_PREFIX: ${CAPTION_EMBED_QUERY_PREFIX:-}
+  CAPTION_EMBED_PASSAGE_PREFIX: ${CAPTION_EMBED_PASSAGE_PREFIX:-}
+  CAPTION_EMBED_TRUNCATE: ${CAPTION_EMBED_TRUNCATE:-}
+
+services:
+  validate-env:
+    environment:
+      <<: *qwen-client
+  visual-search:
+    environment:
+      <<: *qwen-client
+  caption-embedding-nim:
+    container_name: caption-embedding-nim
+    command:
+      - Qwen/Qwen3-Embedding-8B
+      - --revision
+      - 1d8ad4ca9b3dd8059ad90a75d4983776a23d44af
+      - --served-model-name
+      - ${CAPTION_EMBED_MODEL:-qwen3-embedding}
+      - --runner
+      - pooling
+      - --dtype
+      - float16
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8000"
+      - --max-model-len
+      - "32768"
+      - --max-num-seqs
+      - "16"
+      - --gpu-memory-utilization
+      - "0.90"
+    volumes: !override
+      - caption-embedding-cache:/model-cache
+
+volumes:
+  caption-embedding-cache:

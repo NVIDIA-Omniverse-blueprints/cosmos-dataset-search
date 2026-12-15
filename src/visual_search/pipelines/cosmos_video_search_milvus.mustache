@@ -19,6 +19,10 @@ index:
   inputs:
     index_name:
       - writer.index_name
+    collection_id:
+      - caption_generator.collection_id
+    caption_store:
+      - caption_generator.caption_store
   pipeline:
     components:
       router:
@@ -32,6 +36,13 @@ index:
         init_parameters:
           type_alias: haystack.Document
         type: src.haystack.components.joiners.Concatenate
+      caption_generator:
+        init_parameters:
+          vlm_url: "{{{ CAPTION_VLM_URI }}}"
+          model_name: "{{{ CAPTION_VLM_MODEL_NAME }}}"
+          prompt: "{{{ CAPTION_PROMPT }}}"
+          db_url: "{{{ CAPTION_PG_URL }}}"
+        type: src.haystack.components.caption.caption_generator.CaptionGeneratorComponent
       writer:
         init_parameters:
           document_store:
@@ -52,9 +63,12 @@ index:
       - sender: router.embedded
         receiver: document_batcher.input
       - sender: document_batcher.output
+        receiver: caption_generator.documents
+      - sender: caption_generator.documents
         receiver: writer.documents
     max_loops_allowed: 100
-    metadata: {}
+    metadata:
+      supported_mime_types: ["video/mp4"]
 
 query:
   inputs:
@@ -73,6 +87,14 @@ query:
       - retriever.filters
     labelled_embeddings:
       - query_learner.labelled_embeddings
+    collection_id:
+      - caption_filter.collection_id
+    caption_query:
+      - caption_filter.caption_query
+    caption_extra_queries:
+      - caption_filter.caption_extra_queries
+    caption_filter:
+      - caption_filter.caption_filter
   pipeline:
     components:
       router:
@@ -113,6 +135,10 @@ query:
         init_parameters:
           type_alias: haystack.Document
         type: src.haystack.components.joiners.Flatten
+      caption_filter:
+        init_parameters:
+          db_url: "{{{ CAPTION_PG_URL }}}"
+        type: src.haystack.components.caption.caption_fts_store.CaptionFTSSearchComponent
       reranker:
         type: src.haystack.components.rankers.ScoreRanker
     connections:
@@ -144,8 +170,10 @@ query:
       - sender: retriever.documents
         receiver: document_joiner.input
 
-      # final re-rank
+      # caption filter then final re-rank
       - sender: document_joiner.output
+        receiver: caption_filter.documents
+      - sender: caption_filter.documents
         receiver: reranker.documents
 
     max_loops_allowed: 100

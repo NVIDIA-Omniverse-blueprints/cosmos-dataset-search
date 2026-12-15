@@ -15,6 +15,37 @@ Developer workflow for code contributions is as follows:
 4. Since there is no CI/CD process in place yet, the PR will be accepted and the corresponding issue closed only after adequate testing has been completed, manually, by the developer and/or repository owners reviewing the code.
 
 
+## Running the release tests
+
+From a Git checkout, activate the Python 3.12 environment with the project and
+test dependencies installed. Run the two suites independently.
+
+- `make test-cradio-v4` checks the v4 inference contract, preprocessing, model assets and shared image-build helpers. It runs on CPU with fixture weights.
+- `make test-adaptive-packaging-local` checks Compose, Helm, storage and deployment tooling. Install Docker with Compose v2, Helm, kubectl, GNU sed and Bash 4 or later on your PATH. The tests use local fixtures and render deployment configuration without provisioning a cluster.
+
+Set `PYTHON` on the Make command line to an absolute interpreter path to select a different environment.
+
+## Updating the API reference
+
+The published API reference uses `docs/api_reference/openapi_schema_cds.json`.
+After changing API routes or request/response models, regenerate it from the
+repository root in the project's Python environment with the test dependencies
+installed:
+
+```bash
+uv sync --locked --extra test
+uv run --locked --extra test python -m scripts.export_openapi
+uv run --locked --extra test python -m scripts.export_openapi --check
+```
+
+The exporter requests `/v1/openapi.json` from the application in-process without
+running its startup lifecycle. Databases, model services and a running API server
+are not required. Use the default application configuration, with
+`FASTAPI_ROOT_PATH` unset, to export the release schema. The `--check` command
+fails when the saved schema differs from the API.
+
+The API release version is defined in `src/visual_search/version.py`.
+
 ## Signing Your Work
 We require that all contributors "sign-off" on their commits. This certifies that the contribution is your original work, or you have rights to submit it under the same license, or a compatible license.
 

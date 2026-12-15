@@ -52,6 +52,39 @@ docker exec -it cds-deployment bash -c "kubectl exec -it <pod-name> -- /bin/bash
 
 ## Common Issues
 
+### Refinement rejects candidate media
+
+**Symptom**: A refinement result contains
+`REFINEMENT_MEDIA_LOCATION_NOT_ALLOWED` for every candidate.
+
+**Cause**: Refinement uses a fail-closed policy that independently permits S3
+locations and the Kubernetes Secret names used by a collection's
+`storage-secrets` tag. Ingesting a collection only proves that the indexing
+service can read its videos; it does not authorize the separate refinement
+worker to read them.
+
+**Check**:
+
+```bash
+kubectl get deployment refinement-worker -o jsonpath='{range .spec.template.spec.containers[*].env[*]}{.name}{"="}{.value}{"\n"}{end}' \
+  | grep '^REFINEMENT_MEDIA_'
+cds collections get <collection-id>  # Confirm its storage-secrets and storage-template tags.
+```
+
+**Solution**: Add the collection's exact S3 prefix (including its trailing
+slash) and its credential Secret name, then re-run the Helm deployment:
+
+```bash
+export REFINEMENT_MEDIA_S3_ALLOWLIST='s3://<deployment-bucket>/,s3://<customer-bucket>/<prefix>/'
+export REFINEMENT_MEDIA_CREDENTIALS_ALLOWLIST='s3-access-sa,<customer-s3-secret-name>'
+cd infra/blueprint/bringup
+./k8s_up.sh
+```
+
+The Secret must contain credentials with `s3:GetObject` access to that prefix.
+Keep both allowlists narrow; do not use an unrestricted bucket prefix or allow
+all Kubernetes Secrets.
+
 ### Pods Won't Start
 
 #### ImagePullBackOff
@@ -63,27 +96,14 @@ docker exec -it cds-deployment bash -c "kubectl exec -it <pod-name> -- /bin/bash
 docker exec cds-deployment bash -c "kubectl describe pod <pod-name> | grep -A 10 Events"
 ```
 
-**Common Causes**:
-- NGC API key is incorrect or not set
-- Image doesn't exist or access denied
-- Network issues preventing image download
+**Check the image and pull secret** in the affected Pod's namespace. For the default EKS installation, run these commands in the deployment shell. Set `POD` to the affected Pod's name.
 
-**Solution**:
 ```bash
-# Verify NGC secrets exist
-docker exec cds-deployment bash -c "kubectl get secret nvcr-io ngc-api ngc-secret"
-
-# Check secret contents (base64 encoded)
-docker exec cds-deployment bash -c "kubectl describe secret ngc-api"
-
-# If secrets are wrong, recreate them
-# Inside container:
-cd /workspace/blueprint/bringup
-./secrets.sh
-
-# Restart the problematic pod
-docker exec cds-deployment bash -c "kubectl delete pod <pod-name>"
+kubectl -n default get pod "$POD" -o jsonpath='{.spec.containers[*].image}{"\n"}{.spec.imagePullSecrets[*].name}{"\n"}'
+kubectl -n default get secret cds-registry -o jsonpath='{.type}{"\n"}'
 ```
+
+Compare the Pod image with the reference you pushed. Check registry access, tag spelling and the pull secret's namespace. Fix the appropriate [chart image value](build-images.md#chart-paths-and-image-values) or [refresh the pull secret](build-images.md#install-and-verify), then check the Pod events again. An optional provider may separately need an NGC or Hugging Face credential for model downloads.
 
 #### CrashLoopBackOff
 
@@ -287,24 +307,24 @@ docker exec cds-deployment bash -c "kubectl describe pod <pod-name> | grep -A 20
 
 ### Model Loading Issues
 
-#### Models Not Found (Cosmos-embed)
+#### CE1 model unavailable or service not ready
 
-**Symptom**: Cosmos-embed pod stays in ContainerCreating for long time
+Check the pod, events, model volume, and service logs:
 
-**Check**:
 ```bash
-docker exec cds-deployment bash -c "kubectl logs -l app.kubernetes.io/name=cosmos-embed --tail=50"
+docker exec cds-deployment bash -c "kubectl describe pod -l app.kubernetes.io/name=cosmos-embed"
+docker exec cds-deployment bash -c "kubectl get pvc"
+docker exec cds-deployment bash -c "kubectl logs deployment/cosmos-embed --tail=100"
 ```
 
-**This is usually normal**: Cosmos-embed downloads ~20GB model on first start.
-
-**Expected logs**:
-```
-INFO Downloaded filename: Cosmos-Embed1/model-00001-of-00005.safetensors
-INFO Downloaded filename: Cosmos-Embed1/model-00002-of-00005.safetensors
-```
-
-**Duration**: 10-15 minutes on first download
+The default CE1 chart requires a pre-provisioned model PVC with the verified
+snapshot; it does not download the weights at runtime. Confirm the PVC is bound,
+the files match the required snapshot, and the image can be pulled. The model's
+custom code may still fetch BERT configuration metadata when its writable
+Hugging Face cache is empty. The default Helm cache is an `emptyDir` and is
+reset on pod replacement, so validate a populated cache for deployments without
+outbound access. See [CE1 setup](ce1-oss-deployment.md) for preparation and
+cache details.
 
 #### Out of Memory When Loading Models
 
@@ -318,7 +338,9 @@ docker exec cds-deployment bash -c "kubectl describe pod -l app.kubernetes.io/na
 docker exec cds-deployment bash -c "kubectl top nodes"
 ```
 
-**Solution**: Ensure cosmos-embed is scheduled on a node with sufficient GPU memory (16GB minimum).
+**Solution**: Check the configured GPU capacity and placement for the chosen
+CE1 workload and model. The default chart selects `role=cosmos-embed-gpu`;
+see the [CE1 setup](ce1-oss-deployment.md) and deployment values.
 
 ### Database Issues
 
@@ -405,7 +427,7 @@ docker exec cds-deployment bash -c "kubectl debug node/$GPU_NODE -it --image=nvi
 
 ## Service-Specific Issues
 
-### Visual Search Service
+### CDS Service
 
 **Check status**:
 ```bash
@@ -418,22 +440,17 @@ docker exec cds-deployment bash -c "kubectl logs deployment/visual-search --tail
 - Can't connect to Cosmos-embed: Check cosmos-embed pod is ready
 - 500 errors: Check logs for specific error messages
 
-### CE1 OSS service
+### CE1 OSS Service
 
 **Check pod status**:
 ```bash
 docker exec cds-deployment bash -c "kubectl get pods -l app.kubernetes.io/name=cosmos-embed"
 ```
 
-**Debug script** available:
-```bash
-docker exec cds-deployment bash -c "cd /workspace/blueprint/bringup && ./debug_cosmos_embed.sh"
-```
-
 **Common Issues**:
-- ImagePullBackOff: Verify NGC_API_KEY
+- ImagePullBackOff: Verify the configured image reference and registry credentials.
 - Pending: Check GPU nodes and resources
-- Long startup time: Normal - downloading model
+- Model loading failure: Check the provisioned snapshot and writable cache as described above.
 
 ### Milvus Vector Database
 
@@ -478,7 +495,7 @@ docker exec cds-deployment bash -c "kubectl run -it --rm s3-test --image=amazon/
 
 ### Enable Debug Logging
 
-**For Visual Search**:
+**For CDS**:
 ```bash
 # Set log level via environment variable
 docker exec cds-deployment bash -c "kubectl set env deployment/visual-search LOG_LEVEL=DEBUG"
@@ -487,7 +504,7 @@ docker exec cds-deployment bash -c "kubectl set env deployment/visual-search LOG
 ### Port Forwarding for Local Access
 
 ```bash
-# Forward Visual Search API
+# Forward CDS API
 docker exec -it cds-deployment bash -c "kubectl port-forward svc/visual-search 8888:8888"
 
 # Forward Milvus
@@ -565,7 +582,7 @@ docker exec cds-deployment bash -c "kubectl get pods -n kube-system | grep ebs-c
 ```bash
 cds ingest files s3://bucket/videos/ \
   --collection-id <id> \
-  --extensions mp4 \
+  --extensions .mp4 \
   --limit 1 \
   --s3-profile cds-s3-aws
 ```
@@ -596,7 +613,7 @@ curl -k http://localhost:8000/v1/health/ready
 ### Restart Specific Pods
 
 ```bash
-# Restart visual search
+# Restart CDS
 docker exec cds-deployment bash -c "kubectl rollout restart deployment/visual-search"
 
 # Restart cosmos-embed
@@ -622,8 +639,8 @@ docker exec cds-deployment bash -c "kubectl scale deployment/visual-search --rep
 # Uninstall Helm release
 docker exec cds-deployment bash -c "helm uninstall visual-search"
 
-# Reinstall
-docker exec cds-deployment bash -c "cd /workspace/blueprint/bringup && helm upgrade --install visual-search visual-search --values values.yaml"
+# Reapply the EKS configuration using the image variables and feature settings in the deployment shell
+docker exec cds-deployment ./infra/blueprint/bringup/k8s_up.sh -y
 ```
 
 ## Getting Help
@@ -664,6 +681,6 @@ Include:
 - [AWS EKS Best Practices](https://aws.github.io/aws-eks-best-practices/)
 - [Kubernetes Documentation](https://kubernetes.io/docs/)
 - [Milvus Troubleshooting](https://milvus.io/docs/troubleshooting.md)
-- [CE1 OSS model files](https://huggingface.co/nvidia/Cosmos-Embed1-224p)
+- [CE1 OSS container setup](ce1-oss-deployment.md)
 - [AWS EKS Deployment Guide](aws-eks-deployment.md)
 - [CLI User Guide](cli-user-guide.md)

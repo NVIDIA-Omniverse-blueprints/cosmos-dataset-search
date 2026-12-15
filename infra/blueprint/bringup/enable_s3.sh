@@ -14,6 +14,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# DEPRECATED: this script is a historical variant of s3_up.sh that omits the
+# `aws eks update-kubeconfig` step. The canonical bringup uses `s3_up.sh`
+# and is what cluster_up.sh + CI invoke. Kept on disk only for emergency
+# manual provisioning runs where the EKS cluster does not yet exist.
+
 if [ ! -d "$HOME/.aws/" ]; then
   echo "No .aws directory found in \$HOME, looking good!!!";
 else
@@ -96,6 +101,17 @@ POLICY_DOCUMENT=$(cat <<EOF
       "Resource": [
         "arn:aws:s3:::$S3_BUCKET_NAME",
         "arn:aws:s3:::$S3_BUCKET_NAME/*"
+      ]
+    },
+    {
+      "Sid": "ManageCVDSImportStaging",
+      "Effect": "Allow",
+      "Action": [
+        "s3:DeleteObject",
+        "s3:AbortMultipartUpload"
+      ],
+      "Resource": [
+        "arn:aws:s3:::$S3_BUCKET_NAME/cvds-imports/*"
       ]
     }
   ]
