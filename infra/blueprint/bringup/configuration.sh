@@ -20,6 +20,9 @@ echo "=============================================="
 echo "  CDS Deployment Configuration Validation"
 echo "=============================================="
 echo ""
+echo "You must create secrets for nvcr.io and docker in order to pull the docker images."
+echo "Get your NGC API key here: https://org.ngc.nvidia.com/setup/api-key"
+echo "Get your docker hub personal access token here: https://app.docker.com/settings/personal-access-tokens"
 echo ""
 echo "Checking environment variables..."
 echo ""
@@ -44,12 +47,14 @@ function env_var_check() {
   else
     # Show first few characters for security
     local value="${!var_name}"
-    echo "$var_name is set"
+    echo "$var_name=${value:0:10}...<masked>"
   fi
 }
 
 # Check required environment variables:
 echo "Checking required credentials..."
+env_var_check NGC_API_KEY
+env_var_check DOCKER_PAT
 env_var_check AWS_ACCESS_KEY_ID
 env_var_check AWS_SECRET_ACCESS_KEY
 
@@ -82,6 +87,7 @@ fi
 echo ""
 echo "Checking deployment configuration..."
 # If you want to print values, add "show" as the second argument:
+env_var_check DOCKER_USER show
 env_var_check CLUSTER_NAME show
 env_var_check AWS_REGION show
 env_var_check S3_BUCKET_NAME show

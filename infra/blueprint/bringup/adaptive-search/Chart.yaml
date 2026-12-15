@@ -1,5 +1,0 @@
-apiVersion: v2
-name: adaptive-search
-description: Scoped adaptive API, durable worker, and optional Cosmos/Qwen serving
-type: application
-version: 0.1.0

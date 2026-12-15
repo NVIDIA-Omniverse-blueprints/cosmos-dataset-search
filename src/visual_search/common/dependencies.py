@@ -14,7 +14,6 @@
 # limitations under the License.
 
 import logging
-import os
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
@@ -28,19 +27,6 @@ from src.visual_search.common.pipelines import load_pipelines
 
 @asynccontextmanager
 async def app_dependencies(app: FastAPI) -> AsyncIterator[None]:
-    from src.visual_search.hybrid.multi_embedding import (
-        validate_multi_embedding_runtime,
-    )
-    from src.visual_search.hybrid.reasoning import validate_reasoning_startup
-    from src.visual_search.hybrid.service import default_protocol
-
-    # Shared refinement models need adaptive capability checks only when the
-    # independent adaptive judge is configured. The worker always checks them.
-    validate_reasoning_startup(
-        resolve_models=bool(os.getenv("ADAPTIVE_JUDGE_MODEL", "").strip())
-    )
-    validate_multi_embedding_runtime()
-    default_protocol()  # Fail startup rather than rejecting every adaptive request.
     # The elastic_transport client throws and logs errors about not
     # being able to connect, this is expected during the load phase
     # so we temporarily silence this logger.
@@ -60,9 +46,4 @@ async def app_dependencies(app: FastAPI) -> AsyncIterator[None]:
     # Increasing it allows for better concurrency in this heavy IO service while
     # using syncronous endpoint handlers
     RunVar("_default_thread_limiter").set(CapacityLimiter(100))  # type: ignore
-    from src.visual_search.common.caption_publication_recovery import (
-        caption_publication_recovery,
-    )
-
-    async with caption_publication_recovery():
-        yield
+    yield

@@ -15,21 +15,17 @@
 
 """Linear probe and query learning."""
 
+
 from typing import List, Tuple
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 
-from src.haystack.components.vector_store import is_vector_document_store
+from src.haystack.components.milvus.document_store import MilvusDocumentStore
 
 from ...common.apis.collections import pipeline_handler
 from ...common.db_models import get_collections, list_collections
 from ...common.models import EmbeddingQuery, LinearProbeRequest, LinearProbeResponse
 from ...common.pipelines import get_document_stores, run_linear_probe_pipeline
-from ...common.pyramidal_search import (
-    clip_identity_filter,
-    labelled_clip_documents,
-    resolve_clip_labels,
-)
 from ...logger import logger
 from .document_indexing import create_safe_name
 
@@ -122,7 +118,6 @@ async def linear_probe(
             ),
         )
     document_store = document_stores[0]
-    is_pyramidal = "cosmos_pyramidal" in collections[0].pipeline
 
     # Extract embeddings from labelled documents
     labelled_embeddings: List[Tuple[List[float], bool]] = []
@@ -130,19 +125,12 @@ async def linear_probe(
     for docs in linear_probe_request.labels:
         index_name = create_safe_name(docs.collection_name)
 
-        labels = docs.labelled_documents
         filters = {
             "field": "meta.id",
             "operator": "in",
-            "value": list(labels),
+            "value": list(docs.labelled_documents.keys()),
         }
-        if is_pyramidal:
-            try:
-                labels = resolve_clip_labels(document_store, index_name, labels)
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            filters = clip_identity_filter(labels)
-        if is_vector_document_store(document_store):
+        if isinstance(document_store, MilvusDocumentStore):
             retrieved_documents = document_store.filter_documents(
                 collection_name=index_name,
                 filters=filters,
@@ -153,11 +141,10 @@ async def linear_probe(
                 filters=filters, return_embedding=True
             )
 
-        if is_pyramidal:
-            retrieved_documents = labelled_clip_documents(retrieved_documents, labels)
-
-        if len(retrieved_documents) != len(labels):
-            missing_docs = labels.keys() - set(doc.id for doc in retrieved_documents)
+        if len(retrieved_documents) != len(docs.labelled_documents):
+            missing_docs = docs.labelled_documents.keys() - set(
+                doc.id for doc in retrieved_documents
+            )
             raise HTTPException(
                 status_code=422,
                 detail=(
@@ -166,7 +153,7 @@ async def linear_probe(
             )
 
         for doc in retrieved_documents:
-            labelled_embeddings.append((doc.embedding, labels[doc.id]))
+            labelled_embeddings.append((doc.embedding, docs.labelled_documents[doc.id]))
 
     logger.debug(f"Extracted {len(labelled_embeddings)} embeddings")
 

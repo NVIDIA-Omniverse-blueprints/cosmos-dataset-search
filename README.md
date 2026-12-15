@@ -1,22 +1,14 @@
 # NVIDIA Cosmos Dataset Search (CDS)
 
-Cosmos Dataset Search (CDS) helps developers find and curate relevant images and video clips using text, video, images, captions and metadata.
-
-REST APIs provide search, ingestion, collection management and curation workflows. The CLI supports common collection, ingestion and search operations.
-
-![CDS 2.0 architecture. The API connects embedding services, advanced search and reranking, object storage, a vector index, and PostgreSQL.](docs/docs/images/cds-2.0-architecture.png)
+NVIDIA Cosmos Dataset Search (CDS) is a comprehensive platform for semantic search across video datasets using advanced AI models. The platform enables text-to-video and video-to-video queries against large-scale video collections with GPU-accelerated inference and vector similarity search.
 
 ## Key Features
 
 ### Search and Retrieval
-- Multimodal search with text, video, image and frame-bundle queries
-- Keyword and semantic-caption search with metadata and annotation filters
-- Visual reranking, adaptive search and camera-aware retrieval
-- GPU-accelerated embedding generation using the CE1 OSS PyTorch container
-- Milvus for distributed vector storage with NVIDIA cuVS acceleration
-- LanceDB for embedded, single-node vector storage
+- Multimodal semantic search with text and video queries
+- GPU-accelerated embedding generation using NVIDIA CE1 OSS service
+- Fast vector similarity search powered by Milvus with NVIDIA cuVS acceleration
 - Support for multiple collections and cross-modal retrieval
-- Optional [event reranking](docs/event-reranking.md) using stored action observations
 
 ### Data Management
 - Automated video ingestion pipeline with frame extraction and metadata indexing
@@ -24,12 +16,10 @@ REST APIs provide search, ingestion, collection management and curation workflow
 - Batch and incremental data ingestion with Ray-based parallel processing
 - Support for various video formats and frame rates
 
-### Curation and Integration
-- Projects and saved search results
-- Persistent labels, temporal annotations and classifier-assisted search
-- CSV export of saved results
-- REST APIs for supported workflows
-- CLI commands for collection management, ingestion and search
+### User Experience
+- REST API for programmatic access with comprehensive documentation
+- CDS CLI for collection management and data ingestion
+- Search results with video metadata for downstream applications
 
 ### Deployment and Operations
 - Flexible deployment: Docker Compose for local development, Helm for production
@@ -39,29 +29,46 @@ REST APIs provide search, ingestion, collection management and curation workflow
 
 ## Software Components
 
-### Embedding Microservices
-- **[CE1 OSS container](docs/docs/ce1-oss-deployment.md)** - Cosmos-Embed1 text and video embeddings served by a separate PyTorch container with a pinned, verified model snapshot. The API remains `/v1/embeddings` with 256-dimensional output.
-- **[C-Radio v4](docs/docs/cradio-v4.md)** serves image and text embeddings for simple and pyramid image search.
+### CE1 OSS Embedding Service
+- **CE1 OSS service** - Unified embedding service providing state-of-the-art text and video embeddings in a common semantic space optimized for temporal understanding and cross-modal search.
+
+CE1 requires an NVIDIA CUDA GPU with NVDEC video decoding support. For
+source-based CE1 development, install `uv sync --extra gpu-media`. Video inputs
+use GPU decoding with eight uniformly sampled frames and the existing resize
+and embedding APIs. Unsupported inputs are rejected with a re-encoding hint;
+there is no CPU video decoder or automatic CPU fallback. Setting
+`COSMOS_EMBED_GPU_VIDEO=false` is no longer supported. Already-extracted image
+frames can still use Pillow preprocessing with `COSMOS_EMBED_GPU_FRAMES=false`.
+The system `ffprobe` media checks remain in use before GPU video decoding.
+
+Neither service container includes PyAV. It remains an optional dependency of
+the offline benchmark tools; `make install-python` includes all extras.
 
 ### Integration and Orchestration Layer
 - **Visual Search Service** - FastAPI-based REST API orchestrating ingestion and search operations
-- **Vector Storage** - Milvus for distributed deployment or LanceDB for embedded, single-node deployment
+- **Milvus Vector Database** - GPU-accelerated vector storage and similarity search with NVIDIA cuVS
 - **Object Storage** - S3-compatible storage for video files, frames, and metadata (LocalStack, MinIO, or AWS S3)
 
-## Build the CDS images
+The Visual Search service coordinates CE1 embedding generation, Milvus vector
+storage, and S3-compatible object storage for ingestion and retrieval requests.
 
-From the repository root, fetch the Git LFS files and run `make build-docker` to build CDS, CE1 OSS, C-Radio v4 and PostgreSQL. For Kubernetes, tag and push all four images to a registry your cluster can pull from. Follow the [build and push instructions](docs/docs/build-images.md) and [chart paths and image values](docs/docs/build-images.md#chart-paths-and-image-values) to configure Helm.
+## Technical Diagram
+
+<img src="docs/docs/images/cds-architecture.jpg" alt="CDS architecture: CLI/API, CDS API, CE1 OSS, Milvus and object storage" width="700" />
 
 ## Workflow
+
+See the [runtime architecture](docs/docs/architecture.md) for the component diagram and [ingestion source settings](docs/docs/import-url-security.md) when using private storage or custom S3 endpoints.
 
 1. **Install Prerequisites** - Set up required software and dependencies for your chosen deployment method.
 2. **Deploy Services** - Launch CDS using Docker Compose for local deployment or Helm charts for Kubernetes deployment.
 3. **Create and Manage Collections** - Use the CDS CLI or REST API to create vector collections for organizing your video datasets.
 4. **Ingest Video Data** - Upload videos using the ingestion pipeline or bulk indexing, which processes videos and extracts embeddings.
-5. **Search via API or CLI** - Query collections and inspect ranked results.
-6. **Curate Results** - Save candidates to projects, apply labels or annotations, train classifiers and export selected results through the API.
+5. **Search via CLI or API** - Query collections programmatically using the CDS CLI or REST API for integration into workflows and applications.
 
 ## Deployment Options
+Prebuilt CDS and CE1 images are available through the [1.2.0 container guide](docs/docs/release-containers.md).
+
 CDS supports two primary deployment methods: Docker Compose for local or small-scale setups, and Kubernetes with Helm charts for scalable, production-grade environments. Easy setup and deployment guides for both methods are provided below.
 
 ### Docker Compose Deployment
@@ -74,58 +81,57 @@ Best for local development, testing, and small-scale deployments. All services r
 
 ### Kubernetes Deployment with Helm
 
-Use Kubernetes for production orchestration. Scaling and availability depend
-on the database and storage topology. The LanceDB preset uses
-one API pod and provides no automatic database failover. See the
-[vector database deployment guide](docs/docs/vector-database-deployment.md)
-for backend-specific limits and recovery requirements.
+Recommended for production deployments requiring scalability, high availability, and enterprise features.
 
 
 #### Deployment Guides
 
-- **[AWS EKS Deployment](docs/docs/aws-eks-deployment.md#deployment-steps)** - Configure registry access, prepare the model PVC, install the charts and verify the running images.
+- **[AWS EKS Deployment](docs/docs/aws-eks-deployment.md)** - Deploy on Amazon Elastic Kubernetes Service
 
 ## Using CDS
 
-Use the REST API for supported workflows and the CLI for common collection, ingestion and search operations.
+After deploying CDS, use the REST API or CDS CLI to manage collections, ingest
+videos, and run searches.
 
 ### User Guide
 
-**[CDS User Guide](docs/docs/user-guide.md)** - API and CLI workflows
+**[CDS User Guide](docs/docs/user-guide.md)** - Tutorials for the REST API and CLI
 
 ## Documentation
 
 For comprehensive documentation, see the **[Complete Documentation Index](docs/docs/documentation.md)**.
 
+## Repository Structure
+
+```
+cds/
+├── src/                          # Source code and source-local tests
+│   ├── visual_search/           # Visual search service
+│   ├── cosmos_embed_oss/        # CE1 PyTorch inference service
+│   ├── haystack/                # Haystack integration components
+│   ├── models/                  # Model implementations
+│   └── triton/                  # Triton inference server configs
+├── deploy/                       # Deployment configurations
+│   └── standalone/              # Standalone deployment options
+├── docker/                       # Service and base-image Dockerfiles
+├── infra/                        # Infrastructure as code
+│   └── blueprint/               # Helm charts and Kubernetes manifests
+├── docs/                         # Documentation
+│   ├── docs/                    # User documentation
+│   └── guides/                  # Deployment and usage guides
+└── scripts/                      # Dataset and evaluation utilities
+    └── evals/                   # Evaluation scripts
+```
+
 ## License
 
 The NVIDIA-owned source code in this repository is licensed under the [Apache License 2.0](LICENSE). Third-party software and separately downloaded model weights retain their respective licenses. NGC container distributions are subject to the terms listed on their NGC catalog pages.
-
-See [OSS_SOURCES.txt](OSS_SOURCES.txt) for the third-party notices and corresponding source included with this release.
-
-Component-specific terms retained in this repository:
-
-- `infra/blueprint/bringup/triton-cosmos-embed`: the NIM container is governed by the NVIDIA Software License Agreement and AI product-specific terms identified in its [LICENSE](infra/blueprint/bringup/triton-cosmos-embed/LICENSE).
-- `infra/blueprint/bringup/triton-cosmos-embed/charts/library_chart`: `nim-library` retains its [Apache License 2.0](infra/blueprint/bringup/triton-cosmos-embed/charts/library_chart/LICENSE) because Helm packages this chart as a dependency without the repository-root license. Its license must accompany the packaged chart.
-- `src/models/cradio_v4`: C-RADIO v4 model weights are governed by the [NVIDIA Open Model License Agreement](src/models/cradio_v4/licenses/LICENSE-C-RADIO-v4-model.pdf).
-- `src/models/cradio_v4`: SigLIP2 retains its [Apache License 2.0](src/models/cradio_v4/licenses/LICENSE-SigLIP2-Apache-2.0.txt).
-
-### External materials
-
-NOTICE AND DISCLAIMER: This software automatically retrieves, accesses or interacts with
-external materials. Those retrieved materials are not distributed with this software and
-are governed solely by separate terms, conditions and licenses. You are solely
-responsible for finding, reviewing and complying with all applicable terms, conditions,
-and licenses, and for verifying the security, integrity and suitability of any retrieved
-materials for your specific use case. This software is provided "AS IS", without
-warranty of any kind. The author makes no representations or warranties regarding any
-retrieved materials, and assumes no liability for any losses, damages, liabilities or
-legal consequences from your use or inability to use this software or any retrieved
-materials. Use this software and the retrieved materials at your own risk.
 
 ## Security
 
 For security concerns, please refer to our [Security Policy](SECURITY.md).
 
 ## Security Considerations
-The Cosmos Dataset Search Blueprint is shared as a reference and is provided "as is". The security in the production environment is the responsibility of the end users deploying it. When deploying in a production environment, please have security experts review any potential risks and threats; define the trust boundaries, implement logging and monitoring capabilities, secure the communication channels, integrate AuthN & AuthZ with appropriate access controls, keep the deployment up to date, ensure the containers/source code are secure and free of known  vulnerabilities,
+The Cosmos Dataset Search Blueprint is shared as a reference and is provided "as is". The security in the production environment is the responsibility of the end users deploying it. When deploying in a production environment, please have security experts review any potential risks and threats; define the trust boundaries, implement logging and monitoring capabilities, secure the communication channels, integrate AuthN & AuthZ with appropriate access controls, keep the deployment up to date, ensure the containers/source code are secure and free of known vulnerabilities.
+
+Configure your gateway's authentication, TLS and allowed browser origins before exposing CDS or CE1. Storage source settings are documented in the [ingestion guide](docs/docs/import-url-security.md); Kubernetes credential access is covered in the [EKS guide](docs/docs/aws-eks-deployment.md#storage-secret-access).
