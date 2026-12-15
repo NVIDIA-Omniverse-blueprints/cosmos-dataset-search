@@ -52,11 +52,18 @@ else
     aws configure set region "${CUSTOM_AWS_REGION}" --profile "${PROFILE_NAME}"
 fi
 
-KUBECTL_CMD="docker exec cds-deployment kubectl"
+# Determine execution context (CI vs local)
+if [[ -n "${GITLAB_CI:-}" ]]; then
+  echo "Running in GitLab CI environment..."
+  KUBECTL_CMD="kubectl"
+else
+  echo "Running in local environment..."
+  KUBECTL_CMD="docker exec cds-deployment kubectl"
+fi
 
 # Get ingress hostname
 VS_API=$($KUBECTL_CMD get ingress simple-ingress -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
-echo "API URL: https://$VS_API/api"
+echo "Deployment URL: https://$VS_API/cosmos-dataset-search"
 
 # Create Kubernetes secret with AWS credentials
 SECRETS_NAME="${CUSTOM_S3_BUCKET_NAME}-secrets-videos"
@@ -81,20 +88,11 @@ echo "{ \"tags\": {
 } }" > custom_video_bucket_meta.json
 COLLECTION=$(cds collections create --pipeline cosmos_video_search_milvus --config-yaml custom_video_bucket_meta.json --name "video")
 COLLECTION_ID=$(echo "$COLLECTION" | awk -F'"' '/"id":/{print $4}')
-echo "Collection ID: $COLLECTION_ID"
-
+echo $COLLECTION_ID
 
 ### Now we need to ingest the data
 ### Use --limit <N> to process a subset of the data.
 echo "This will take a while... By increasing the number of visual-search pods, it can be greatly accelerated."
-INGEST_CMD="cds ingest files s3://$CUSTOM_S3_BUCKET_NAME/$CUSTOM_S3_FOLDER --collection-id $COLLECTION_ID --s3-profile $PROFILE_NAME --extensions .mp4 --num-workers 3 --limit 5"
+INGEST_CMD="cds ingest files s3://$CUSTOM_S3_BUCKET_NAME/$CUSTOM_S3_FOLDER --collection-id $COLLECTION_ID --s3-profile $PROFILE_NAME --extensions mp4 --num-workers 3 --limit 5"
 echo "$INGEST_CMD"
 eval "$INGEST_CMD"
-
-# Flush collection to ensure data is persisted to S3 (required for EKS with small datasets)
-# Without explicit flush, data stays in memory until segment reaches maxSize (2GB default)
-echo "Flushing collection to persist data..."
-# API is at /api/ not /cosmos-dataset-search/
-FLUSH_RESPONSE=$(curl -sk -X POST "https://$VS_API/api/v1/admin/collections/$COLLECTION_ID/flush")
-echo "Flush response: $FLUSH_RESPONSE"
-echo "Flush completed"

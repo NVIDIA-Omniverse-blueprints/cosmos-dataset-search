@@ -13,37 +13,32 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import logging
-from contextlib import ExitStack
 from datetime import datetime
 from typing import Optional
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import TypeAdapter, ValidationError
-
 from haystack import Pipeline as HaystackPipeline
-from src.haystack.components.vector_store import (
-    is_lance_document_store,
-    is_vector_document_store,
-)
+
+from src.haystack.components.milvus.document_store import MilvusDocumentStore
 from src.visual_search.common.apis.collections import (
     GetCollection,
     GetPipeline,
     MaybeGetPipeline,
 )
-from src.visual_search.common.cradio_v4 import (
-    collection_init_params,
-    collection_metadata_config,
+from src.visual_search.common.db_models import (
+    create_collection as db_create_collection,
 )
-from src.visual_search.common.db_models import create_collection as db_create_collection
-from src.visual_search.common.db_models import delete_collection as db_delete_collection
+from src.visual_search.common.db_models import (
+    delete_collection as db_delete_collection,
+)
+from src.visual_search.common.db_models import (
+    update_collection as db_update_collection,
+)
 from src.visual_search.common.db_models import list_collections
-from src.visual_search.common.db_models import update_collection as db_update_collection
 from src.visual_search.common.models import (
     Collection,
     CollectionCreate,
-    CollectionId,
     CollectionInfoListResponse,
     CollectionInfoResponse,
     CollectionListResponse,
@@ -52,18 +47,10 @@ from src.visual_search.common.models import (
     DeleteResponse,
     make_path_with_id_restrictions,
 )
-from src.visual_search.common.multicamera import (
-    CameraAdvisorConfig,
-    CameraBundleConfig,
-    CameraRerankerConfig,
-    get_multicamera_config,
-)
-from src.visual_search.common.pyramidal import prepare_pyramidal_collection
 from src.visual_search.v1.apis.utils.milvus_utils import create_safe_name
 
 from ...common.pipelines import (
     EnabledPipeline,
-    caption_mutation_context,
     enabled_pipelines,
     get_all_pipelines,
     get_document_stores,
@@ -71,22 +58,23 @@ from ...common.pipelines import (
 )
 
 router = APIRouter()
-logger = logging.getLogger(__name__)
 
 
 def create_new_collection(
     collection: CollectionCreate,
-    id: Optional[CollectionId] = None,
+    id: Optional[UUID] = Query(
+        None, description="Optional custom ID for the new collection"
+    ),
 ) -> Collection:
     """
-    Create a new collection and initialize its selected vector store.
+    Create a new collection and initialize its Milvus index.
 
     This helper function handles the core logic of collection creation, including
-    ID generation, validation, metadata storage, and vector index initialization.
+    ID generation, validation, metadata storage, and Milvus index initialization.
 
     Args:
         collection: CollectionCreate object containing pipeline, name, tags, and configuration.
-        id: Optional exact collection ID. If not provided, one will be generated.
+        id: Optional UUID to use as the collection ID. If not provided, one will be generated.
 
     Returns:
         Created Collection object with assigned ID and creation timestamp.
@@ -94,22 +82,6 @@ def create_new_collection(
     Raises:
         HTTPException: If a collection with the specified ID already exists (409).
     """
-    if id is not None:
-        try:
-            id = TypeAdapter(CollectionId).validate_python(id)
-        except ValidationError as exc:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "Collection ID must start with a letter or underscore, contain "
-                    "only ASCII letters, digits and underscores, and be at most "
-                    "64 characters. Custom IDs are never normalized."
-                ),
-            ) from exc
-    collection = prepare_pyramidal_collection(collection)
-    metadata_config = collection_metadata_config(
-        collection.pipeline, collection.metadata_config
-    )
     if id is not None:
         collections = list_collections()
         stored_collection = next((c for c in collections if c.id == str(id)), None)
@@ -122,62 +94,37 @@ def create_new_collection(
         pipeline=collection.pipeline,
         name=collection.name,
         tags=collection.tags,
-        init_params=collection_init_params(collection.pipeline, collection.init_params),
+        init_params=collection.init_params,
         cameras=collection.cameras,
-        id=id if id is not None else create_safe_name(str(uuid4())),
+        id=id if id is not None else str(uuid4()),
         created_at=datetime.utcnow(),
     )
+    db_create_collection(stored_collection)
+
+    # we must create the index for the collection in the document store. it is done
+    # dynamically for miluvs but not for elasticsearch. this is an issue when trying
+    # to search an empty index.
+    #
+    # todo: find a more efficient way to do this. writing and deleting a document has
+    #  a nice side effect of validating the pipeline works, but it is an expensive way
+    #  to force creation of an index. most document stores have a private method to
+    #  create the index.
+    #
+    # todo: revalidate that collection.pipeline is still configured for this instance
+    #  of the service. if it's not, the collection is useless.
+    # index_pipeline: HaystackPipeline = pipeline.index_pipeline
+
     index_pipeline = get_pipeline_by_collection(collection).index_pipeline
-    stores = [
-        store
-        for store in get_document_stores(index_pipeline)
-        if is_vector_document_store(store)
-    ]
-    with ExitStack() as lifecycle:
-        # Hold the same process-safe lock used by Lance deletion through both
-        # the precheck and rollback. Otherwise a failed creator can delete a
-        # replacement collection that another worker created under the same ID.
-        for store in sorted(stores, key=lambda item: item.uri):
-            if is_lance_document_store(store):
-                lifecycle.enter_context(store.collection_creation_lock())
-        index_name = create_safe_name(stored_collection.id)
-        if any(store.client.has_collection(index_name) for store in stores):
-            raise HTTPException(
-                status_code=409,
-                detail=f"Storage for collection ID {stored_collection.id} already exists",
+
+    index_name = create_safe_name(stored_collection.id)
+    for document_store in get_document_stores(index_pipeline):
+        if isinstance(document_store, MilvusDocumentStore):
+            document_store.create_index(
+                index=index_name,
+                collection_config=collection.collection_config,
+                index_config=collection.index_config,
+                metadata_config=collection.metadata_config,
             )
-        db_create_collection(stored_collection)
-        attempted = []
-        try:
-            for document_store in stores:
-                attempted.append(document_store)
-                document_store.create_index(
-                    index=index_name,
-                    collection_config=collection.collection_config,
-                    index_config=collection.index_config,
-                    metadata_config=metadata_config,
-                )
-        except Exception:
-            # Milvus has no equivalent cross-process lifecycle lock here. Keep
-            # its prior failure behavior: report the original error without
-            # dropping tables or registry entries whose ownership is uncertain.
-            if not stores or not all(is_lance_document_store(s) for s in stores):
-                raise
-            for document_store in attempted:
-                try:
-                    if document_store.client.has_collection(index_name):
-                        document_store.delete_index(index=index_name)
-                except Exception:
-                    logger.exception(
-                        "Failed to clean up incomplete index %s", index_name
-                    )
-            try:
-                db_delete_collection(stored_collection.id)
-            except Exception:
-                logger.exception(
-                    "Failed to clean up incomplete collection %s", index_name
-                )
-            raise
 
     return stored_collection
 
@@ -200,14 +147,7 @@ def create_new_collection(
 def create_collection(
     *,
     collection: CollectionCreate,
-    id: Optional[CollectionId] = Query(
-        None,
-        description=(
-            "Exact custom ID: 1-64 ASCII letters, digits or underscores, starting "
-            "with a letter or underscore. Invalid IDs return 422; IDs are never "
-            "rewritten. Omit this parameter to generate an ID."
-        ),
-    ),
+    id: Optional[UUID] = None,
 ) -> CollectionResponse:
     """Create a new collection with the given pipeline."""
 
@@ -269,7 +209,7 @@ def get_pipeline_collections(
             ).index_pipeline
             index_name = create_safe_name(collection.id)
             for document_store in get_document_stores(index_pipeline):
-                if is_vector_document_store(document_store):
+                if isinstance(document_store, MilvusDocumentStore):
                     documents_count += document_store.get_embedding_count(
                         collection_name=index_name
                     )
@@ -312,7 +252,7 @@ def get_collection_api(
     documents_count = 0
     index_name = create_safe_name(collection.id)
     for document_store in get_document_stores(index_pipeline):
-        if is_vector_document_store(document_store):
+        if isinstance(document_store, MilvusDocumentStore):
             documents_count += document_store.get_embedding_count(
                 collection_name=index_name
             )
@@ -327,15 +267,17 @@ def get_collection_api(
     responses={
         200: {"description": "Successful update of collection."},
         404: {"description": "Collection does not exist."},
-        422: {"description": """
+        422: {
+            "description": """
                 Unable to update collection due to validation error while processing request.
-            """},
+            """
+        },
     },
     response_model=CollectionResponse,
     summary="Update a collection",
     description="""
-        Name, tags and camera prompt settings are mutable. The pipeline and
-        indexed camera layout cannot be changed.
+        Only the `name` and `tags` attributes are mutable. Once a collection is created,
+        the `pipeline` cannot be changed.
     """,
     tags=["Collections"],
     operation_id="update_collection",
@@ -348,8 +290,8 @@ def update_collection(
     """
     Update a collection's mutable attributes.
 
-    The pipeline and indexed camera layout are immutable. Camera
-    prompt updates merge only the explicitly supplied settings.
+    Only the 'name' and 'tags' attributes can be updated after collection creation.
+    The pipeline association is immutable.
 
     Args:
         collection: The existing collection object (injected by GetCollection dependency).
@@ -363,46 +305,7 @@ def update_collection(
         updates["name"] = patch.name
     if patch.tags:
         updates["tags"] = patch.tags
-    if (
-        patch.camera_advisor is not None
-        or patch.camera_reranker is not None
-        or patch.camera_view_bundle is not None
-    ):
-        camera_config = get_multicamera_config(collection)
-        if camera_config is None:
-            raise HTTPException(
-                status_code=422,
-                detail="Camera prompt settings require a multicamera collection.",
-            )
-        prompt_updates = {}
-        if patch.camera_advisor is not None:
-            prompt_updates["advisor"] = CameraAdvisorConfig.model_validate(
-                {
-                    **camera_config.advisor.model_dump(),
-                    **patch.camera_advisor.model_dump(exclude_unset=True),
-                }
-            )
-        if patch.camera_reranker is not None:
-            prompt_updates["reranker"] = CameraRerankerConfig.model_validate(
-                {
-                    **camera_config.reranker.model_dump(),
-                    **patch.camera_reranker.model_dump(exclude_unset=True),
-                }
-            )
-        if patch.camera_view_bundle is not None:
-            prompt_updates["view_bundle"] = CameraBundleConfig.model_validate(
-                {
-                    **camera_config.view_bundle.model_dump(),
-                    **patch.camera_view_bundle.model_dump(exclude_unset=True),
-                }
-            )
-        updated_config = camera_config.model_copy(update=prompt_updates)
-        updates["init_params"] = {
-            **(collection.init_params or {}),
-            "multicamera": updated_config.model_dump(),
-        }
-        updates["cameras"] = ",".join(updated_config.camera_names)
-
+    
     # Persist changes to database
     updated_collection = db_update_collection(collection.id, updates)
     return CollectionResponse(collection=updated_collection)
@@ -430,10 +333,7 @@ def delete_collection(
 ) -> DeleteResponse:
     """Delete a collection by ID."""
     try:
-        with caption_mutation_context(collection.id) as caption_scopes:
-            db_delete_collection(collection.id)
-            for scope in caption_scopes.values():
-                scope.cancel_publications()
+        db_delete_collection(collection.id)
         return DeleteResponse(
             message=f"Collection {collection.id} deleted successfully.",
             id=str(collection.id),

@@ -16,7 +16,6 @@
 """Filter utilities for Haystack Milvus document store.
 
 Taken from:
-NVIDIA retrieval service Milvus implementation.
 """
 
 from abc import ABC, abstractmethod
@@ -68,8 +67,6 @@ class LogicalFilterClause(ABC):
         - `<=`
         - `in`
         - `not in`
-        - `like`
-        - `not like`
 
         The `operator` values in Logic dictionaries must be one of:
 
@@ -126,21 +123,18 @@ class LogicalFilterClause(ABC):
         conditions: List[Union[LogicalFilterClause, ComparisonOperation]] = []
 
         if "conditions" in filters:
-            operator = filters.get("operator", "AND").upper()
-            if operator not in ("AND", "OR", "NOT"):
-                raise InputValidationError(
-                    f"Unknown operator for condition clause: '{operator}'"
-                )
-            # Parse each sub-condition generically (recursion handles nesting)
+            operator = filters["operator"]
             for condition in filters["conditions"]:
-                conditions.append(LogicalFilterClause.parse(condition))
-            # Wrap with the correct logical operator from the input
-            if operator == "OR":
-                return OrOperation(conditions)
-            elif operator == "NOT":
-                return NotOperation(conditions)
-            else:
-                return AndOperation(conditions)
+                if operator == "NOT":
+                    conditions.append(NotOperation.parse(condition))
+                elif operator == "AND":
+                    conditions.append(AndOperation.parse(condition))
+                elif operator == "OR":
+                    conditions.append(OrOperation.parse(condition))
+                else:
+                    raise InputValidationError(
+                        f"Unknown operator for condition clause: '{operator}'"
+                    )
         else:
             required_keys = ["field", "operator", "value"]
             missing_keys = list(filter(lambda key: key not in filters, required_keys))
@@ -153,9 +147,14 @@ class LogicalFilterClause(ABC):
                     filters["field"], filters["operator"], filters["value"]
                 )
             )
+
+        if cls == LogicalFilterClause:
             if len(conditions) == 1:
                 return conditions[0]
-            return AndOperation(conditions)
+            else:
+                return AndOperation(conditions)
+        else:
+            return cls(conditions)
 
     def convert_to_milvus(self) -> str:
         """
@@ -210,10 +209,6 @@ class ComparisonOperation(ABC):
             comparison_operations.append(LtOperation(field_name, comparison_value))
         elif comparison_operation == "<=":
             comparison_operations.append(LteOperation(field_name, comparison_value))
-        elif comparison_operation == "like":
-            comparison_operations.append(LikeOperation(field_name, comparison_value))
-        elif comparison_operation == "not like":
-            comparison_operations.append(NotLikeOperation(field_name, comparison_value))
         else:
             raise InputValidationError(
                 f"unsupported operator in comparison clause: '{comparison_operation}'"
@@ -308,7 +303,7 @@ class EqOperation(ComparisonOperation):
 
     def convert_to_milvus(self) -> str:
         if isinstance(self.comparison_value, str):
-            comp_val = '"' + _escape_milvus_string(self.comparison_value) + '"'
+            comp_val = '"' + str(self.comparison_value) + '"'
         else:
             comp_val = str(self.comparison_value)
         return f"({self.field_name} == {comp_val})"
@@ -336,7 +331,7 @@ class InOperation(ComparisonOperation):
         comp_val = []
         for x in self.comparison_value:
             if isinstance(x, str):
-                comp_val.append('"' + _escape_milvus_string(x) + '"')
+                comp_val.append('"' + str(x) + '"')
             else:
                 comp_val.append(str(x))
 
@@ -358,7 +353,7 @@ class NeOperation(ComparisonOperation):
 
     def convert_to_milvus(self) -> str:
         if isinstance(self.comparison_value, str):
-            comp_val = '"' + _escape_milvus_string(self.comparison_value) + '"'
+            comp_val = '"' + str(self.comparison_value) + '"'
         else:
             comp_val = str(self.comparison_value)
         return f"({self.field_name} != {comp_val})"
@@ -386,7 +381,7 @@ class NinOperation(ComparisonOperation):
         comp_val = []
         for x in self.comparison_value:
             if isinstance(x, str):
-                comp_val.append('"' + _escape_milvus_string(x) + '"')
+                comp_val.append('"' + str(x) + '"')
             else:
                 comp_val.append(str(x))
 
@@ -412,7 +407,7 @@ class GtOperation(ComparisonOperation):
                 "Comparison value for '>' operation must be a float or int or str."
             )
         if isinstance(self.comparison_value, str):
-            comp_val = '"' + _escape_milvus_string(self.comparison_value) + '"'
+            comp_val = '"' + str(self.comparison_value) + '"'
         else:
             comp_val = str(self.comparison_value)
         return f"({self.field_name} > {comp_val})"
@@ -437,7 +432,7 @@ class GteOperation(ComparisonOperation):
                 "Comparison value for '>=' operation must be a float or int or str."
             )
         if isinstance(self.comparison_value, str):
-            comp_val = '"' + _escape_milvus_string(self.comparison_value) + '"'
+            comp_val = '"' + str(self.comparison_value) + '"'
         else:
             comp_val = str(self.comparison_value)
         return f"({self.field_name} >= {comp_val})"
@@ -462,7 +457,7 @@ class LtOperation(ComparisonOperation):
                 "Comparison value for '<' operation must be a float or int or str."
             )
         if isinstance(self.comparison_value, str):
-            comp_val = '"' + _escape_milvus_string(self.comparison_value) + '"'
+            comp_val = '"' + str(self.comparison_value) + '"'
         else:
             comp_val = str(self.comparison_value)
         return f"({self.field_name} < {comp_val})"
@@ -487,62 +482,10 @@ class LteOperation(ComparisonOperation):
                 "Comparison value for '<=' operation must be a float or int or str."
             )
         if isinstance(self.comparison_value, str):
-            comp_val = '"' + _escape_milvus_string(self.comparison_value) + '"'
+            comp_val = '"' + str(self.comparison_value) + '"'
         else:
             comp_val = str(self.comparison_value)
         return f"({self.field_name} <= {comp_val})"
 
     def invert(self) -> "GtOperation":
         return GtOperation(self.field_name, self.comparison_value)
-
-
-def _escape_milvus_string(value: str) -> str:
-    """Escape characters that would break a Milvus double-quoted string literal.
-
-    Prevents filter-string injection by escaping backslashes and double
-    quotes so user-supplied values cannot terminate the literal and
-    inject arbitrary expressions.
-    """
-    return value.replace("\\", "\\\\").replace('"', '\\"')
-
-
-class LikeOperation(ComparisonOperation):
-    """Handles conversion of the 'like' comparison operation (Milvus prefix/suffix/infix match)."""
-
-    def evaluate(self, fields) -> bool:
-        if self.field_name not in fields:
-            return False
-        pattern = str(self.comparison_value).replace("%", "")
-        return pattern.lower() in str(fields[self.field_name]).lower()
-
-    def convert_to_milvus(self) -> str:
-        if not isinstance(self.comparison_value, str):
-            raise InputValidationError(
-                "Comparison value for 'like' operation must be a string."
-            )
-        escaped = _escape_milvus_string(self.comparison_value)
-        return f'({self.field_name} like "{escaped}")'
-
-    def invert(self) -> "NotLikeOperation":
-        return NotLikeOperation(self.field_name, self.comparison_value)
-
-
-class NotLikeOperation(ComparisonOperation):
-    """Handles conversion of the 'not like' comparison operation."""
-
-    def evaluate(self, fields) -> bool:
-        if self.field_name not in fields:
-            return True
-        pattern = str(self.comparison_value).replace("%", "")
-        return pattern.lower() not in str(fields[self.field_name]).lower()
-
-    def convert_to_milvus(self) -> str:
-        if not isinstance(self.comparison_value, str):
-            raise InputValidationError(
-                "Comparison value for 'not like' operation must be a string."
-            )
-        escaped = _escape_milvus_string(self.comparison_value)
-        return f'(not ({self.field_name} like "{escaped}"))'
-
-    def invert(self) -> "LikeOperation":
-        return LikeOperation(self.field_name, self.comparison_value)

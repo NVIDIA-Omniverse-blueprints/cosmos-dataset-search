@@ -20,9 +20,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import logging
 import os
-import socket
 import struct
 import threading
 import time
@@ -33,7 +31,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from src import cosmos_embed_oss
-from src.cosmos_embed_oss import backends, openapi
+from src.cosmos_embed_oss import backends
 
 BASE64_TOKEN = ";base64,"
 PRESIGNED_URL_TOKEN = ";presigned_url,"
@@ -42,7 +40,6 @@ SUPPORTED_REQUEST_TYPES = {"query", "bulk_text", "bulk_video"}
 VIDEO_DATA_PREFIXES = ("data:video/", "data:video_frames/")
 DEFAULT_MAX_REQUEST_BYTES = 128 * 1024 * 1024
 DEFAULT_SERVICE_VERSION = "1.2.0"
-_LOGGER = logging.getLogger(__name__)
 REQUEST_FIELDS = {"encoding_format", "input", "model", "request_type"}
 
 
@@ -56,10 +53,6 @@ class RequestBodyError(ValueError):
 
 class RequestTooLargeError(RequestBodyError):
     """Raised when the declared request body exceeds the configured limit."""
-
-
-class RequestBodyTimeout(RequestBodyError):
-    """Raised when the entire request body misses its read deadline."""
 
 
 class _ServiceMetrics:
@@ -284,70 +277,22 @@ def build_embeddings_response(
     }
 
 
-class EmbeddingHTTPServer(ThreadingHTTPServer):
-    """Bound connections and body/inference admission independently."""
-
-    def __init__(self, address: tuple[str, int]) -> None:
-        self.request_slots = threading.BoundedSemaphore(
-            _positive_int_from_env("COSMOS_EMBED_MAX_INFLIGHT_REQUESTS", 4)
-        )
-        self.connection_slots = threading.BoundedSemaphore(
-            _positive_int_from_env("COSMOS_EMBED_MAX_CONNECTIONS", 32)
-        )
-        self.http_timeout = _positive_int_from_env(
-            "COSMOS_EMBED_HTTP_TIMEOUT_SECONDS", 30
-        )
-        self.body_timeout = _positive_int_from_env(
-            "COSMOS_EMBED_BODY_TIMEOUT_SECONDS", 60
-        )
-        super().__init__(address, CosmosEmbedOSSHandler)
-
-    def process_request(self, request: socket.socket, client_address: Any) -> None:
-        if not self.connection_slots.acquire(blocking=False):
-            try:
-                request.settimeout(0.1)
-                request.sendall(
-                    b"HTTP/1.0 503 Service Unavailable\r\n"
-                    b"Content-Length: 0\r\nRetry-After: 1\r\n"
-                    b"Connection: close\r\n\r\n"
-                )
-            except OSError:
-                pass
-            finally:
-                self.shutdown_request(request)
-            return
-        try:
-            super().process_request(request, client_address)
-        except Exception:
-            self.connection_slots.release()
-            raise
-
-    def process_request_thread(
-        self, request: socket.socket, client_address: Any
-    ) -> None:
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            self.connection_slots.release()
-
-
-def run_server(host: str | None = None, port: int | None = None) -> EmbeddingHTTPServer:
+def run_server(host: str | None = None, port: int | None = None) -> ThreadingHTTPServer:
     """Create the HTTP server without blocking."""
 
     resolved_host = host or os.environ.get("NIM_HTTP_HOST", "0.0.0.0")
     resolved_port = (
         port if port is not None else _positive_int_from_env("NIM_HTTP_API_PORT", 8000)
     )
-    return EmbeddingHTTPServer((resolved_host, resolved_port))
+    return ThreadingHTTPServer((resolved_host, resolved_port), CosmosEmbedOSSHandler)
 
 
 def main() -> None:
     """Run the CE1-compatible OSS service."""
 
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
     server = run_server()
     host, port = server.server_address
-    _LOGGER.info("Serving CVDS Cosmos-Embed OSS service on %s:%s", host, port)
+    print(f"Serving CVDS Cosmos-Embed OSS service on {host}:{port}", flush=True)
     server.serve_forever()
 
 
@@ -355,58 +300,9 @@ class CosmosEmbedOSSHandler(BaseHTTPRequestHandler):
     """HTTP handler for the CE1-compatible OSS service skeleton."""
 
     server_version = "CVDSCosmosEmbedOSS/1.2"
-    server: EmbeddingHTTPServer
-
-    def setup(self) -> None:
-        self.request.settimeout(self.server.http_timeout)
-        super().setup()
-
-    def handle_one_request(self) -> None:
-        # BaseHTTPRequestHandler's readline only has an inactivity timeout.
-        # Also cap the complete request-line/header phase so trickling bytes
-        # cannot reserve a connection slot indefinitely.
-        self._headers_expired = threading.Event()
-        self._header_timer = threading.Timer(
-            self.server.http_timeout, self._expire_headers
-        )
-        self._header_timer.daemon = True
-        self._header_timer.start()
-        try:
-            super().handle_one_request()
-        except OSError:
-            if not self._headers_expired.is_set():
-                raise
-        finally:
-            self._header_timer.cancel()
-
-    def parse_request(self) -> bool:
-        try:
-            return super().parse_request()
-        finally:
-            # Inference has its own resource controls; the header deadline
-            # must not close a connection while the backend is running.
-            self._header_timer.cancel()
-
-    def _expire_headers(self) -> None:
-        self._headers_expired.set()
-        try:
-            self.connection.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
 
     def do_GET(self) -> None:
         """Handle health, model, and metadata endpoints."""
-
-        if self.path in openapi.DOCUMENT_ENDPOINTS:
-            self._write_json(
-                HTTPStatus.OK,
-                openapi.document(
-                    model=configured_model_name(),
-                    version=configured_service_version(),
-                    max_batch_size=configured_max_batch_size(),
-                ),
-            )
-            return
 
         if self.path == "/v1/health/live":
             self._write_json(
@@ -419,7 +315,7 @@ class CosmosEmbedOSSHandler(BaseHTTPRequestHandler):
             )
             return
 
-        if self.path in {"/health", "/v1/health/ready"}:
+        if self.path == "/v1/health/ready":
             try:
                 backend = backends.get_embedding_backend()
                 backend.ready()
@@ -545,25 +441,6 @@ class CosmosEmbedOSSHandler(BaseHTTPRequestHandler):
             )
             return
 
-        # Admission happens before reading or allocating the body, and lasts
-        # through decoding, inference and response delivery.
-        self.close_connection = True
-        if not self.server.request_slots.acquire(blocking=False):
-            self._write_json(
-                HTTPStatus.SERVICE_UNAVAILABLE,
-                _error_payload(
-                    "service_unavailable",
-                    "embedding request capacity exhausted",
-                    HTTPStatus.SERVICE_UNAVAILABLE,
-                ),
-            )
-            return
-        try:
-            self._handle_embedding_request()
-        finally:
-            self.server.request_slots.release()
-
-    def _handle_embedding_request(self) -> None:
         started_at = time.monotonic()
         request: EmbeddingsRequest | None = None
         try:
@@ -595,18 +472,6 @@ class CosmosEmbedOSSHandler(BaseHTTPRequestHandler):
                     "request_too_large",
                     str(error),
                     HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-                ),
-            )
-            return
-        except RequestBodyTimeout as error:
-            _SERVICE_METRICS.record(
-                elapsed_seconds=time.monotonic() - started_at,
-                success=False,
-            )
-            self._write_json(
-                HTTPStatus.REQUEST_TIMEOUT,
-                _error_payload(
-                    "request_timeout", str(error), HTTPStatus.REQUEST_TIMEOUT
                 ),
             )
             return
@@ -648,7 +513,7 @@ class CosmosEmbedOSSHandler(BaseHTTPRequestHandler):
                 ),
             )
             return
-        except backends.EmbeddingUnavailableError as error:
+        except (backends.EmbeddingBackendError, RuntimeError) as error:
             _SERVICE_METRICS.record(
                 elapsed_seconds=time.monotonic() - started_at,
                 success=False,
@@ -663,22 +528,6 @@ class CosmosEmbedOSSHandler(BaseHTTPRequestHandler):
             )
             return
 
-        except Exception:
-            _LOGGER.exception("Embedding request failed")
-            _SERVICE_METRICS.record(
-                elapsed_seconds=time.monotonic() - started_at,
-                success=False,
-            )
-            self._write_json(
-                HTTPStatus.INTERNAL_SERVER_ERROR,
-                _error_payload(
-                    "internal_server_error",
-                    "embedding execution failed",
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                ),
-            )
-            return
-
         _SERVICE_METRICS.record(
             elapsed_seconds=time.monotonic() - started_at,
             embedding_count=len(response["data"]),
@@ -687,29 +536,8 @@ class CosmosEmbedOSSHandler(BaseHTTPRequestHandler):
         )
         self._write_json(HTTPStatus.OK, response)
 
-    def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
-        """Emit immediately without recording captions, URLs, headers or bodies."""
-        path = getattr(self, "path", "")
-        _LOGGER.info(
-            json.dumps(
-                {
-                    "event": "http_response",
-                    "method": (
-                        self.command if self.command in {"GET", "POST"} else "OTHER"
-                    ),
-                    "path": path if path in openapi.LOGGED_ENDPOINTS else "<unmatched>",
-                    "status": (
-                        int(code)
-                        if isinstance(code, int) or str(code).isdecimal()
-                        else 0
-                    ),
-                },
-                separators=(",", ":"),
-            )
-        )
-
     def log_message(self, format: str, *args: Any) -> None:
-        """Suppress the raw HTTP request line; log_request emits safe fields."""
+        """Keep unit test output quiet unless the embedding service fails."""
 
     def _read_json(self) -> Mapping[str, Any]:
         raw_content_length = self.headers.get("content-length")
@@ -728,26 +556,9 @@ class CosmosEmbedOSSHandler(BaseHTTPRequestHandler):
             raise RequestTooLargeError(
                 f"request body exceeds maximum {max_request_bytes} bytes"
             )
-        # An absolute deadline also bounds clients that trickle bytes frequently
-        # enough to avoid an ordinary per-read socket timeout.
-        deadline = time.monotonic() + self.server.body_timeout
-        payload = bytearray()
-        try:
-            while len(payload) < content_length:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise RequestBodyTimeout("request body read deadline exceeded")
-                self.connection.settimeout(min(remaining, self.server.http_timeout))
-                chunk = self.rfile.read1(min(65536, content_length - len(payload)))
-                if not chunk:
-                    raise RequestBodyError(
-                        "request body ended before Content-Length bytes"
-                    )
-                payload.extend(chunk)
-        except TimeoutError as error:
-            raise RequestBodyTimeout("request body read deadline exceeded") from error
-        finally:
-            self.connection.settimeout(self.server.http_timeout)
+        payload = self.rfile.read(content_length)
+        if len(payload) != content_length:
+            raise RequestBodyError("request body ended before Content-Length bytes")
         return json.loads(payload.decode("utf-8"))
 
     def _write_json(self, status: HTTPStatus, payload: Mapping[str, Any]) -> None:
@@ -755,9 +566,6 @@ class CosmosEmbedOSSHandler(BaseHTTPRequestHandler):
         self.send_response(status.value)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        if status == HTTPStatus.SERVICE_UNAVAILABLE:
-            self.send_header("Retry-After", "1")
-        self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 
@@ -772,9 +580,6 @@ class CosmosEmbedOSSHandler(BaseHTTPRequestHandler):
         self.send_response(status.value)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        if status == HTTPStatus.SERVICE_UNAVAILABLE:
-            self.send_header("Retry-After", "1")
-        self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 
@@ -943,12 +748,13 @@ def _license_info_payload() -> dict[str, Any]:
     content = license_path.read_text(encoding="utf-8")
     encoded_content = content.encode("utf-8")
     return {
-        "name": "Apache License 2.0",
+        "name": "NVIDIA Software and Model Evaluation License",
         "path": str(license_path),
         "sha": hashlib.sha256(encoded_content).hexdigest(),
         "size": len(encoded_content),
         "url": (
-            "https://www.apache.org/licenses/LICENSE-2.0"
+            "https://www.nvidia.com/en-us/agreements/enterprise-software/"
+            "nvidia-software-and-model-evaluation-license/"
         ),
         "type": "text/plain",
         "content": content,

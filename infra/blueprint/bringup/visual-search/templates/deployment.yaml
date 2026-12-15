@@ -19,10 +19,6 @@ metadata:
   name: {{ .Values.visualSearch.name }}
 spec:
   replicas: {{ .Values.replicaCount }}
-  {{- if eq .Values.vectorDatabase.backend "lancedb" }}
-  strategy:
-    type: Recreate
-  {{- end }}
   selector:
     matchLabels:
       app: {{ .Values.visualSearch.name }}
@@ -33,50 +29,21 @@ spec:
     spec:
       serviceAccountName: s3-access-sa
       initContainers:
-      {{- if eq .Values.vectorDatabase.backend "milvus" }}
       - name: wait-for-milvus
-        image: busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+        image: busybox
         command:
         - sh
         - -c
         - >-
           until nc -z -v -w30 {{ .Values.milvus.name }}.{{ .Values.milvus.namespace }}.svc.cluster.local {{ .Values.milvus.port }};
           do sleep 5; done
-      {{- else }}
-      - name: prepare-lancedb-storage
-        image: {{ required "Set the image repository" .Values.visualSearch.image.repository }}:{{ required "Set the image tag" .Values.visualSearch.image.tag }}
-        securityContext:
-          runAsUser: 0
-          runAsGroup: 0
-        command: ["sh", "-ec"]
-        args:
-          - 'chown appuser:appuser "$LANCEDB_URI"; chmod 0770 "$LANCEDB_URI"'
-        env:
-        - name: LANCEDB_URI
-          value: {{ .Values.lancedb.uri | quote }}
-        volumeMounts:
-        - name: lancedb-data
-          mountPath: {{ .Values.lancedb.uri | quote }}
-      {{- end }}
-      - name: wait-for-metadata-db
-        image: busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
-        command:
-        - sh
-        - -c
-        - >-
-          until nc -z -v -w30 metadata-db.{{ .Values.global.namespace }}.svc.cluster.local 5432;
-          do sleep 5; done
       containers:
       - name: {{ .Values.visualSearch.name }}
-        image: {{ required "Set the image repository" .Values.visualSearch.image.repository }}:{{ required "Set the image tag" .Values.visualSearch.image.tag }}
+        image: {{ .Values.visualSearch.image.repository }}:{{ .Values.visualSearch.image.tag }}
         imagePullPolicy: Always
         resources:
-          {{- if eq .Values.vectorDatabase.backend "lancedb" }}
-          {{- toYaml .Values.lancedb.resources | nindent 10 }}
-          {{- else }}
           requests:
             cpu: {{ .Values.resources.requests.visualSearchCpu }}
-          {{- end }}
         ports:
         - containerPort: {{ .Values.visualSearch.containerPort }}
         env:
@@ -95,201 +62,21 @@ spec:
         - name: GUNICORN_TIMEOUT
           value: {{ .Values.env.GUNICORN_TIMEOUT | quote }}
         - name: GUNICORN_WORKERS
-          {{- if eq .Values.vectorDatabase.backend "lancedb" }}
-          value: {{ .Values.lancedb.workers | quote }}
-          {{- else }}
           value: {{ .Values.env.GUNICORN_WORKERS | quote }}
-          {{- end }}
-        - name: VECTOR_DB_BACKEND
-          value: {{ .Values.vectorDatabase.backend | quote }}
-        {{- if eq .Values.vectorDatabase.backend "lancedb" }}
-        - name: LANCEDB_URI
-          value: {{ .Values.lancedb.uri | quote }}
-        - name: LANCEDB_INDEX_CACHE_BYTES
-          value: {{ get .Values.lancedb "indexCacheBytes" | quote }}
-        - name: LANCEDB_METADATA_CACHE_BYTES
-          value: {{ get .Values.lancedb "metadataCacheBytes" | quote }}
-        # JSON formatting avoids scientific notation for integer environment values.
-        - name: LANCEDB_BULK_BATCH_BYTES
-          value: {{ .Values.lancedb.bulkImport.batchBytes | toJson | trimAll "\"" | quote }}
-        - name: LANCEDB_BULK_MAX_BATCH_ROWS
-          value: {{ .Values.lancedb.bulkImport.maxBatchRows | toJson | trimAll "\"" | quote }}
-        - name: LANCEDB_BULK_PENDING_ROWS
-          value: {{ .Values.lancedb.bulkImport.pendingRows | toJson | trimAll "\"" | quote }}
-        - name: LANCEDB_BULK_MAX_FOOTER_BYTES
-          value: {{ .Values.lancedb.bulkImport.maxFooterBytes | toJson | trimAll "\"" | quote }}
-        {{- else }}
         - name: MILVUS_DOCUMENT_STORE_URI
           value: http://{{ .Values.milvus.name }}.{{ .Values.milvus.namespace }}.svc.cluster.local:{{ .Values.milvus.port }}
-        - name: CDS_MILVUS_IMPORT_BUCKET
-          value: {{ .Values.env.CDS_MILVUS_IMPORT_BUCKET | default "" | quote }}
-        - name: CDS_MILVUS_IMPORT_ENDPOINT
-          value: {{ .Values.env.CDS_MILVUS_IMPORT_ENDPOINT | default "" | quote }}
-        - name: CDS_MILVUS_IMPORT_MAX_BYTES
-          value: {{ .Values.env.CDS_MILVUS_IMPORT_MAX_BYTES | default "8589934592" | quote }}
         - name: MILVUS_DB
           value: {{ .Values.milvus.db | quote }}
-        {{- end }}
         - name: FASTAPI_ROOT_PATH
           value: {{ .Values.env.FASTAPI_ROOT_PATH | quote }}
         - name: NVIDIA_API_KEY
-          value: {{ .Values.env.NVIDIA_API_KEY | default "" | quote }}
+          value: {{ .Values.env.NVIDIA_API_KEY | quote }}
         - name: SECRETS_ENCRYPTION_KEY
           valueFrom:
             secretKeyRef:
               name: secret-encryption-key
               key: SECRETS_ENCRYPTION_KEY
-        - name: COSMOS_EMBED_NIM_URI
-          value: {{ .Values.cosmosEmbed.name }}.{{ .Values.global.namespace }}.svc.cluster.local:{{ index .Values.cosmosEmbed.ports 0 "port" }}
-        - name: COSMOS_PYRAMID_VIDEO_ALLOWED_ORIGINS
-          value: {{ .Values.env.COSMOS_PYRAMID_VIDEO_ALLOWED_ORIGINS | default "" | quote }}
-        {{- if .Values.env.CRADIO_V4_NIM_URI }}
-        - name: CRADIO_V4_NIM_URI
-          value: {{ .Values.env.CRADIO_V4_NIM_URI | quote }}
-        - name: CRADIO_V4_MAX_PIXELS
-          value: {{ default "262144" .Values.env.CRADIO_V4_MAX_PIXELS | quote }}
-        {{- end }}
-        - name: ANNOTATIONS_DB_URL
-          valueFrom:
-            secretKeyRef:
-              name: metadata-db-secret
-              key: ANNOTATIONS_DB_URL
-        # Caption search points at the same metadata-db; ANNOTATIONS_DB_URL
-        # is a fully-formed psycopg2 DSN with the cvds DB so we reuse it.
-        - name: CAPTION_PG_URL
-          valueFrom:
-            secretKeyRef:
-              name: metadata-db-secret
-              key: ANNOTATIONS_DB_URL
-        - name: ALLOWED_PIPELINES
-          value: {{ .Values.env.ALLOWED_PIPELINES | quote }}
-        # All synchronous VLM features use the same OSS CR3 server as the
-        # asynchronous refinement worker. Empty URLs explicitly disable their
-        # optional calls when the Reason service is excluded from core CI.
-        - name: CAPTION_VLM_URI
-          value: {{ if .Values.cosmosReason.enabled }}{{ printf "http://%s.%s.svc.cluster.local:%v" .Values.refinement.vlm.serviceName .Values.global.namespace .Values.refinement.vlm.servicePort | quote }}{{ else }}""{{ end }}
-        - name: CAPTION_VLM_MODEL_NAME
-          value: {{ .Values.refinement.vlm.model | quote }}
-        - name: VLM_INFERENCE_KEY
-          value: "not-used"
-        - name: CAPTION_PROMPT
-          value: {{ .Values.env.CAPTION_PROMPT | quote }}
-        - name: QUERY_REWRITE_LLM_URL
-          value: {{ if .Values.cosmosReason.enabled }}{{ printf "http://%s.%s.svc.cluster.local:%v" .Values.refinement.vlm.serviceName .Values.global.namespace .Values.refinement.vlm.servicePort | quote }}{{ else }}""{{ end }}
-        - name: QUERY_REWRITE_LLM_KEY
-          value: "not-used"
-        - name: QUERY_REWRITE_LLM_MODEL
-          value: {{ .Values.refinement.vlm.model | quote }}
-        - name: NVIDIA_INFERENCE_API_URL
-          value: {{ if .Values.cosmosReason.enabled }}{{ printf "http://%s.%s.svc.cluster.local:%v/v1" .Values.refinement.vlm.serviceName .Values.global.namespace .Values.refinement.vlm.servicePort | quote }}{{ else }}""{{ end }}
-        - name: NVIDIA_INFERENCE_API_KEY
-          value: "not-used"
-        - name: CAMERA_ADVISOR_MODEL
-          value: {{ .Values.env.CAMERA_ADVISOR_MODEL | default .Values.refinement.vlm.model | quote }}
-        - name: CAMERA_ADVISOR_BASE_URL
-          value: {{ .Values.env.CAMERA_ADVISOR_BASE_URL | default "" | quote }}
-        - name: CAMERA_ADVISOR_ENABLE_THINKING
-          value: {{ .Values.env.CAMERA_ADVISOR_ENABLE_THINKING | default "" | quote }}
-        {{- if .Values.cameraAdvisor.apiKeySecret.name }}
-        - name: CAMERA_ADVISOR_API_KEY
-          valueFrom:
-            secretKeyRef:
-              name: {{ .Values.cameraAdvisor.apiKeySecret.name | quote }}
-              key: {{ required "cameraAdvisor.apiKeySecret.key is required" .Values.cameraAdvisor.apiKeySecret.key | quote }}
-        {{- end }}
-        # Semantic caption embedding microservice
-        - name: CAPTION_EMBED_NIM_URL
-          value: {{ .Values.env.CAPTION_EMBED_NIM_URL | quote }}
-        - name: CAPTION_EMBED_PROVIDER
-          value: {{ .Values.env.CAPTION_EMBED_PROVIDER | quote }}
-        - name: CAPTION_EMBED_MODEL
-          value: {{ .Values.env.CAPTION_EMBED_MODEL | quote }}
-        - name: CAPTION_EMBED_NIM_API_KEY
-          value: {{ .Values.env.CAPTION_EMBED_NIM_API_KEY | quote }}
-        - name: CAPTION_EMBED_DIM
-          value: {{ .Values.env.CAPTION_EMBED_DIM | quote }}
-        - name: CAPTION_EMBED_ENDPOINT_PATH
-          value: {{ .Values.env.CAPTION_EMBED_ENDPOINT_PATH | quote }}
-        - name: CAPTION_EMBED_HEALTH_PATH
-          value: {{ .Values.env.CAPTION_EMBED_HEALTH_PATH | quote }}
-        - name: CAPTION_EMBED_REQUEST_FORMAT
-          value: {{ .Values.env.CAPTION_EMBED_REQUEST_FORMAT | quote }}
-        - name: CAPTION_EMBED_BATCH
-          value: {{ .Values.env.CAPTION_EMBED_BATCH | quote }}
-        - name: CAPTION_EMBED_EMBEDDING_TYPE
-          value: {{ .Values.env.CAPTION_EMBED_EMBEDDING_TYPE | quote }}
-        - name: CAPTION_EMBED_MODALITY
-          value: {{ .Values.env.CAPTION_EMBED_MODALITY | quote }}
-        - name: CAPTION_EMBED_QUERY_INPUT_TYPE
-          value: {{ .Values.env.CAPTION_EMBED_QUERY_INPUT_TYPE | quote }}
-        - name: CAPTION_EMBED_PASSAGE_INPUT_TYPE
-          value: {{ .Values.env.CAPTION_EMBED_PASSAGE_INPUT_TYPE | quote }}
-        - name: CAPTION_EMBED_QUERY_PREFIX
-          value: {{ .Values.env.CAPTION_EMBED_QUERY_PREFIX | quote }}
-        - name: CAPTION_EMBED_PASSAGE_PREFIX
-          value: {{ .Values.env.CAPTION_EMBED_PASSAGE_PREFIX | quote }}
-        - name: CAPTION_EMBED_TRUNCATE
-          value: {{ .Values.env.CAPTION_EMBED_TRUNCATE | quote }}
-        {{- if .Values.refinement.enabled }}
-        - name: REFINEMENT_DB_URL
-          valueFrom:
-            secretKeyRef:
-              name: metadata-db-secret
-              key: ANNOTATIONS_DB_URL
-        - name: REFINEMENT_RUNNER_MODE
-          value: {{ .Values.refinement.runnerMode | quote }}
-        - name: REFINEMENT_PLANNER_MODEL
-          value: {{ .Values.refinement.planner.model | quote }}
-        - name: REFINEMENT_PLANNER_REVISION
-          value: {{ .Values.refinement.planner.revision | quote }}
-        - name: REFINEMENT_JUDGE_MODEL
-          value: {{ .Values.refinement.judge.model | quote }}
-        - name: REFINEMENT_JUDGE_REVISION
-          value: {{ .Values.refinement.judge.revision | quote }}
-        - name: REFINEMENT_VLM_MODEL
-          value: {{ .Values.refinement.vlm.model | quote }}
-        - name: REFINEMENT_VLM_REVISION
-          value: {{ .Values.refinement.vlm.revision | quote }}
-        - name: REFINEMENT_MAX_CANDIDATES
-          value: {{ .Values.refinement.maxCandidates | quote }}
-        - name: REFINEMENT_QUEUE_TTL_SECONDS
-          value: {{ .Values.refinement.queueTtlSeconds | quote }}
-        - name: REFINEMENT_MAX_QUEUED_JOBS
-          value: {{ .Values.refinement.maxQueuedJobs | quote }}
-        - name: REFINEMENT_MAX_QUEUED_JOBS_PER_COLLECTION
-          value: {{ .Values.refinement.maxQueuedJobsPerCollection | quote }}
-        - name: REFINEMENT_DB_POOL_MIN_SIZE
-          value: {{ .Values.refinement.worker.dbPoolMinSize | quote }}
-        - name: REFINEMENT_DB_POOL_MAX_SIZE
-          value: {{ .Values.refinement.worker.dbPoolMaxSize | quote }}
-        - name: REFINEMENT_DB_POOL_ACQUIRE_TIMEOUT_SECONDS
-          value: {{ .Values.refinement.worker.dbPoolAcquireTimeoutSeconds | quote }}
-        {{- end }}
-        {{- if eq .Values.vectorDatabase.backend "lancedb" }}
-        volumeMounts:
-        - name: lancedb-data
-          mountPath: {{ .Values.lancedb.uri | quote }}
-        {{- end }}
-        readinessProbe:
-          httpGet:
-            path: {{ printf "%s/v1/ready" (trimSuffix "/" (default "" .Values.env.FASTAPI_ROOT_PATH)) | quote }}
-            port: {{ .Values.env.GUNICORN_PORT }}
-          initialDelaySeconds: 5
-          timeoutSeconds: 20
-          periodSeconds: 30
-        livenessProbe:
-          httpGet:
-            path: /health
-            port: {{ .Values.env.GUNICORN_PORT }}
-          initialDelaySeconds: 30
-          timeoutSeconds: 10
-      {{- if eq .Values.vectorDatabase.backend "lancedb" }}
-      volumes:
-      - name: lancedb-data
-        persistentVolumeClaim:
-          claimName: {{ default (printf "%s-lancedb" .Values.visualSearch.name) .Values.lancedb.persistence.existingClaim }}
-      {{- end }}
-      {{- with .Values.imagePullSecret }}
+        - name: COSMOS_EMBED_URI
+          value: http://{{ .Values.cosmosEmbed.name }}.{{ .Values.global.namespace }}.svc.cluster.local:{{ index .Values.cosmosEmbed.ports 0 "port" }}
       imagePullSecrets:
-        - name: {{ . | quote }}
-      {{- end }}
+      - name: {{ .Values.imagePullSecret }}
