@@ -1,0 +1,15 @@
+# Layer after adaptive-models.compose.yml with .env.adaptive-super.example.
+# RTX PRO 6000 candidate: two GPUs per replica, six-sequence ceiling.
+# Pending RTX acceptance; see the serving guide for the GB300 TP1 override.
+services:
+  adaptive-evidence:
+    environment:
+      TENSOR_PARALLEL_SIZE: "2"
+      MAX_NUM_SEQS: ${COSMOS_MAX_NUM_SEQS:-6}
+    deploy:
+      resources:
+        reservations:
+          devices: !override
+            - driver: nvidia
+              device_ids: ["${COSMOS_GPU_0:-0}", "${COSMOS_GPU_1:-1}"]
+              capabilities: [gpu]

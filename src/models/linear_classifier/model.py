@@ -29,15 +29,20 @@ RANDOM_SEED: Final[int] = 42
 logger: Final = logging.getLogger(__name__)
 
 
+class ClassifierTrainingInputError(ValueError):
+    """The supplied examples cannot train a binary classifier."""
+
+
 class LinearClassifier:
     def __init__(
         self,
         penalty: str = "l2",
         solver: str = "liblinear",
         class_weight: str = "balanced",
-        scoring_metric: str = "f1",
+        scoring_metric: str = "neg_log_loss",
         max_iter: int = 1000,
         param_grid: Dict[str, npt.NDArray[np.float32]] = {"C": np.logspace(-5, 5, 100)},
+        n_splits: int = 5,
     ):
         """Wrapper for a Logistic Regression with L2 regularization.
 
@@ -45,7 +50,7 @@ class LinearClassifier:
             penalty (str, optional): Regularization type. Defaults to "l2".
             solver (str, optional): Solver backend. Defaults to "liblinear".
             class_weight (str, optional): Weighting between classes. Defaults to "balanced".
-            scoring_metric (str, optional): Scoring function for cross-validation. Defaults to "f1".
+            scoring_metric (str, optional): Scoring function for cross-validation. Defaults to "neg_log_loss" so probability quality breaks hard-label ties.
             max_iter (int, optional): Number of optimization (training) steps. Defaults to 1000.
             param_grid (Dict, optional): Parameters grid for grid search. Defaults to {"C": np.logspace(-5, 5, 100)}.
         """
@@ -61,7 +66,7 @@ class LinearClassifier:
         self.grid_search = GridSearchCV(
             clf,
             param_grid,
-            cv=StratifiedKFold(),
+            cv=StratifiedKFold(n_splits=n_splits),
             scoring=scoring_metric,
         )
 
@@ -99,16 +104,38 @@ def run_linear_classifier_training(
 ) -> Tuple[LinearClassifier, LinearClassifierBase]:
     """This function runs linear classifier training.
 
+
     Args:
         labelled_embeddings (List[Tuple[List[float], bool]], optional): Human labelled embeddings. Defaults to [].
 
     Returns:
         Tuple[LogisticRegression, LinearClassifierBase]: The trained model.
     """
-    clf = LinearClassifier()
+    if not labelled_embeddings:
+        raise ClassifierTrainingInputError("No labelled embeddings were supplied.")
+    if any(not isinstance(label, (bool, np.bool_)) for _, label in labelled_embeddings):
+        raise ClassifierTrainingInputError("Classifier labels must be boolean.")
+    try:
+        inputs = np.asarray([elem[0] for elem in labelled_embeddings], dtype=float)
+    except (TypeError, ValueError) as exc:
+        raise ClassifierTrainingInputError(
+            "Training embeddings must be numeric vectors of the same dimension."
+        ) from exc
+    if inputs.ndim != 2 or inputs.shape[1] == 0 or not np.isfinite(inputs).all():
+        raise ClassifierTrainingInputError(
+            "Training embeddings must be nonempty finite vectors of the same dimension."
+        )
+    targets = np.asarray([elem[1] for elem in labelled_embeddings], dtype=bool)
 
-    inputs = np.array([elem[0] for elem in labelled_embeddings])
-    targets = np.array([elem[1] for elem in labelled_embeddings])
+    n_pos = int(targets.sum())
+    n_neg = int((~targets).sum())
+    if min(n_pos, n_neg) < 2:
+        raise ClassifierTrainingInputError(
+            "Need at least 2 positive and 2 negative documents with embeddings "
+            "to train and validate a classifier."
+        )
+    n_splits = min(5, n_pos, n_neg)
+    clf = LinearClassifier(n_splits=n_splits)
 
     clf.train(inputs, targets)
     best_model = clf.get_best_model()

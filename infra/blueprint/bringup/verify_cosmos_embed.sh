@@ -14,45 +14,46 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-echo "=== Verifying Cosmos-Embed Deployment ==="
+set -euo pipefail
+
+echo "=== Verifying CE1 OSS Deployment ==="
+selector="app.kubernetes.io/name=cosmos-embed,app.kubernetes.io/instance=cosmos-embed"
 
 # Check if cosmos-embed pod is running
 echo "1. Checking pod status..."
-kubectl get pods -l app.kubernetes.io/name=cosmos-embed
+kubectl get pods -l "$selector"
 
 # Wait for pod to be ready if not already
 echo "2. Waiting for cosmos-embed to be ready..."
-kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=cosmos-embed --timeout=600s
+kubectl wait --for=condition=ready pod -l "$selector" --timeout=600s
 
 # Get service information
 echo "3. Getting service information..."
-COSMOS_SERVICE=$(kubectl get service -l app.kubernetes.io/name=cosmos-embed -o jsonpath='{.items[0].metadata.name}')
+COSMOS_SERVICE=$(kubectl get service -l "$selector" -o jsonpath='{.items[0].metadata.name}')
 echo "Service name: $COSMOS_SERVICE"
 
 # Test health endpoint using port-forward
 echo "4. Testing health endpoints..."
-kubectl port-forward service/$COSMOS_SERVICE 8090:8000 &
+kubectl port-forward "service/$COSMOS_SERVICE" 8090:8000 &
 PF_PID=$!
-sleep 5
+trap 'kill "$PF_PID" 2>/dev/null || true' EXIT
 
 # Health check
 echo "Testing health endpoints..."
-curl -s http://localhost:8090/v1/health/ready || echo "Health check failed"
-curl -s http://localhost:8090/v1/health/live || echo "Liveness check failed"
+curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://localhost:8090/v1/health/ready
+kill -0 "$PF_PID"
+curl -fsS http://localhost:8090/v1/health/live
 
 # Test text embedding
 echo "5. Testing text embedding..."
-curl -X POST http://localhost:8090/v1/embeddings \
+curl -fsS -X POST http://localhost:8090/v1/embeddings \
   -H 'Content-Type: application/json' \
   -d '{
     "input": ["The quick brown fox jumps over the lazy dog"],
     "request_type": "query",
     "encoding_format": "float",
     "model": "nvidia/cosmos-embed1"
-  }' | jq '.data[0].embedding | length' || echo "Text embedding test failed"
-
-# Clean up port-forward
-kill $PF_PID 2>/dev/null
+  }' | jq -e '.data[0].embedding | type == "array" and length == 256'
 
 echo "=== Verification Complete ==="
 echo "Cosmos-embed service: $COSMOS_SERVICE"
@@ -60,4 +61,4 @@ echo "Access via: kubectl port-forward service/$COSMOS_SERVICE 8090:8000"
 
 # Show service details
 echo "=== Service Details ==="
-kubectl describe service $COSMOS_SERVICE
+kubectl describe service "$COSMOS_SERVICE"

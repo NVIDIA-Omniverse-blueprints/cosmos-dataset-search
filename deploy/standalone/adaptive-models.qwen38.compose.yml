@@ -1,0 +1,14 @@
+# Layer after the base and any evidence overlay, with .env.adaptive-qwen38.example.
+# Qwen3.8 reference: two GPUs per replica and four concurrent sequences.
+services:
+  adaptive-text:
+    environment:
+      TENSOR_PARALLEL_SIZE: "2"
+      MAX_NUM_SEQS: ${QWEN_MAX_NUM_SEQS:-4}
+    deploy:
+      resources:
+        reservations:
+          devices: !override
+            - driver: nvidia
+              device_ids: ["${QWEN_GPU_0:-1}", "${QWEN_GPU_1:-2}"]
+              capabilities: [gpu]

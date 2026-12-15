@@ -27,9 +27,12 @@ from typing import Any, Dict, List
 
 import pyarrow as pa
 import requests  # type: ignore
-from haystack import Document, component, default_from_dict, default_to_dict
 
-from src.haystack.components.milvus.document_store import MilvusDocumentStore
+from haystack import Document, component, default_from_dict, default_to_dict
+from src.haystack.components.vector_store import (
+    VectorDocumentStore,
+    document_store_from_dict,
+)
 from src.visual_search.common.models import IngestRequest
 
 logger = logging.getLogger(__name__)
@@ -38,7 +41,7 @@ logger = logging.getLogger(__name__)
 @component
 class StorageClient:
     def __init__(
-        self, storage_server_url: str, document_store: MilvusDocumentStore
+        self, storage_server_url: str, document_store: VectorDocumentStore
     ) -> None:
         self.storage_server_url = storage_server_url
         self.document_store = document_store
@@ -53,9 +56,7 @@ class StorageClient:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "StorageClient":
         init_parameters = data["init_parameters"]
-        document_store = MilvusDocumentStore.from_dict(
-            init_parameters["document_store"]
-        )
+        document_store = document_store_from_dict(init_parameters["document_store"])
         return default_from_dict(
             cls,
             {

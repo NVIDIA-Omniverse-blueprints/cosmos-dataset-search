@@ -1,0 +1,13 @@
+{
+  "query": "Ego vehicle merging into a lane.",
+  "scoring_profile": "production",
+  "protocol": {
+    "depth": 10,
+    "pool_size": 10,
+    "judge_per_iteration": 10,
+    "judge_final": 10,
+    "max_trials": 9,
+    "max_unique_reranked": 20,
+    "max_unique_judged": 20
+  }
+}

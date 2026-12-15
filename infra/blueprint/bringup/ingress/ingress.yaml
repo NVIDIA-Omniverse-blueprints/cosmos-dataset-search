@@ -19,6 +19,17 @@ metadata:
   name: simple-ingress
   annotations:
     nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "25m" # Sets the file upload limit to 25 MB
+    # Ingest of the first c-radio batch triggers PyTorch Inductor autotune in
+    # cradio-v4-nim (~30-40s per unique input shape, one-time per shape per pod).
+    # With 6-8 distinct Flickr30k shapes the first POST /documents call can
+    # spend 3-4 minutes inside cradio-v4-nim alone before responding. The default
+    # nginx ingress proxy-read-timeout is 60s, which returns 504 Gateway
+    # Time-out and aborts the seeder. Raise both read and send timeouts to
+    # match the GUNICORN_TIMEOUT (300s) plus margin. The outer AWS Classic ELB
+    # idle timeout is independently raised to 600s by k8s_up.sh.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
 spec:
   ingressClassName: nginx
   tls:

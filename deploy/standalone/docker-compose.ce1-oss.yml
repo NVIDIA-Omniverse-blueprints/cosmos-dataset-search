@@ -17,6 +17,12 @@ services:
   validate-env:
     volumes:
       - type: bind
+        source: ../../src/cosmos_embed_oss
+        target: /validation/ce1-integrity
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
         source: ${COSMOS_EMBED_MODEL_HOST_PATH:-${HOME}/.cache/cosmos-embed1}
         target: /validation/cosmos-embed-model
         read_only: true
@@ -32,10 +38,11 @@ services:
       - COSMOS_EMBED_MODEL_PATH=${COSMOS_EMBED_MODEL_PATH:-/models/cosmos-embed1}
       - COSMOS_EMBED_MODEL_HOST_PATH=${COSMOS_EMBED_MODEL_HOST_PATH:-${HOME}/.cache/cosmos-embed1}
       - COSMOS_EMBED_MODEL_VALIDATION_PATH=/validation/cosmos-embed-model
+      - COSMOS_EMBED_MODEL_INTEGRITY_CHECKER=/validation/ce1-integrity/model_integrity.py
       - COSMOS_EMBED_HF_CACHE_VALIDATION_PATH=/validation/huggingface
 
   cosmos-embed:
-    image: ${COSMOS_EMBED_IMAGE:-cvds-cosmos-embed-oss-pytorch:local}
+    image: ${COSMOS_EMBED_IMAGE:?Set COSMOS_EMBED_IMAGE to your CE1 image}
     volumes:
       - type: bind
         source: ${COSMOS_EMBED_MODEL_HOST_PATH:-${HOME}/.cache/cosmos-embed1}
@@ -45,7 +52,7 @@ services:
           create_host_path: false
       - type: volume
         source: ce1-oss-hf-cache
-        target: /home/appuser/.cache/huggingface
+        target: ${HF_HOME:-/home/appuser/.cache/huggingface}
     environment:
       - COSMOS_EMBED_BACKEND=${COSMOS_EMBED_BACKEND:-pytorch}
       - COSMOS_EMBED_GPU_FRAMES=${COSMOS_EMBED_GPU_FRAMES:-true}
@@ -54,6 +61,11 @@ services:
       - COSMOS_EMBED_WEIGHTS_DIR=${COSMOS_EMBED_WEIGHTS_DIR:-}
       - COSMOS_EMBED_MODEL_VARIANT=${COSMOS_EMBED_MODEL_VARIANT:-224p}
       - COSMOS_EMBED_PREPARATION_WORKERS=${COSMOS_EMBED_PREPARATION_WORKERS:-8}
+      - COSMOS_EMBED_IMAGE_DECODER_CPU_THREADS=${COSMOS_EMBED_IMAGE_DECODER_CPU_THREADS:-4}
+      - COSMOS_EMBED_MAX_INFLIGHT_REQUESTS=${COSMOS_EMBED_MAX_INFLIGHT_REQUESTS:-4}
+      - COSMOS_EMBED_MAX_CONNECTIONS=${COSMOS_EMBED_MAX_CONNECTIONS:-32}
+      - COSMOS_EMBED_HTTP_TIMEOUT_SECONDS=${COSMOS_EMBED_HTTP_TIMEOUT_SECONDS:-30}
+      - COSMOS_EMBED_BODY_TIMEOUT_SECONDS=${COSMOS_EMBED_BODY_TIMEOUT_SECONDS:-60}
       - COSMOS_EMBED_SDPA=${COSMOS_EMBED_SDPA:-true}
       - COSMOS_EMBED_TORCH_COMPILE=${COSMOS_EMBED_TORCH_COMPILE:-true}
       - COSMOS_EMBED_ALLOW_HF_DOWNLOAD=${COSMOS_EMBED_ALLOW_HF_DOWNLOAD:-false}
@@ -68,6 +80,8 @@ services:
       - COSMOS_EMBED_PRESIGNED_URL_ENDPOINT_URL=${COSMOS_EMBED_PRESIGNED_URL_ENDPOINT_URL:-http://localstack:4566}
       - COSMOS_EMBED_SERVICE_VERSION=${COSMOS_EMBED_SERVICE_VERSION:-1.2.0}
       - HF_HOME=${HF_HOME:-/home/appuser/.cache/huggingface}
+      - HF_HUB_CACHE=${HF_HUB_CACHE:-${HUGGINGFACE_HUB_CACHE:-${HF_HOME:-/home/appuser/.cache/huggingface}/hub}}
+      - HUGGINGFACE_HUB_CACHE=${HF_HUB_CACHE:-${HUGGINGFACE_HUB_CACHE:-${HF_HOME:-/home/appuser/.cache/huggingface}/hub}}
       - HF_TOKEN=${HF_TOKEN:-}
       - HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN:-}
 

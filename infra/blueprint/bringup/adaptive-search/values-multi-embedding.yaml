@@ -1,0 +1,7 @@
+# Services are provisioned separately; replace with reachable service roots.
+# The image must contain the Nemotron caption provider and pyramidal CE1 pipeline, and both indices must cover the same clips.
+# Intentionally fails Helm rendering until prerequisitesIncluded=true is confirmed.
+multiEmbedding:
+  enabled: true
+  captionBaseUrl: http://nemotron-caption-embed:8000
+  videoBaseUrl: http://cosmos-embed-oss:8000

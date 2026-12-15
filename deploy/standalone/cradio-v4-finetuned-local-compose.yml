@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Local-only assets; run prepare_cradio_v4_local.py before using this overlay.
+services:
+  cradio-v4-finetuned-nim:
+    image: ${CRADIO_V4_FINETUNED_NIM_IMAGE:?Set CRADIO_V4_FINETUNED_NIM_IMAGE to a verified immutable image supporting the local profile}
+    environment:
+      NIM_HTTP_API_PORT: "8000"
+      MODEL_VERSION: c-radio_v4-h-cds-av-ft-local
+      MODEL_PATH: /opt/cradio/local-assets/c-radio_v4-h_half-cds-av-ft.pth.tar
+      CRADIO_V4_LOCAL_ASSETS: /opt/cradio/local-assets
+    volumes:
+      - type: bind
+        source: ${CRADIO_V4_LOCAL_ASSETS:?Set CRADIO_V4_LOCAL_ASSETS to an absolute prepared bundle directory}
+        target: /opt/cradio/local-assets
+        read_only: true
+        bind:
+          create_host_path: false
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: ${CRADIO_V4_FINETUNED_NIM_GPUS:-1}
+              capabilities: [gpu]
+    shm_size: 8gb
+    healthcheck:
+      test: [CMD, python3, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/v1/health/ready', timeout=10)"]
+      interval: 30s
+      timeout: 15s
+      start_period: 300s
+      retries: 20
+    restart: unless-stopped
+    networks: [cvds]
+
+  visual-search:
+    environment:
+      CRADIO_V4_FINETUNED_MANIFEST: /opt/cradio-local/local-model.json
+      CRADIO_V4_FINETUNED_NIM_URI: ${CRADIO_V4_FINETUNED_NIM_URI:-http://cradio-v4-finetuned-nim:8000}
+      CRADIO_V4_FINETUNED_MAX_PIXELS: ${CRADIO_V4_FINETUNED_MAX_PIXELS:-262144}
+      ALLOWED_PIPELINES: ${ALLOWED_PIPELINES:-cosmos_video_search_milvus,cosmos_pyramidal_video_search_milvus,cosmos_multicam_video_search_milvus,cradio_pyramid_v4_image_search_milvus,cradio_simple_v4_image_search_milvus},cradio_simple_v4_finetuned_image_search_milvus,cradio_pyramid_v4_finetuned_image_search_milvus
+    volumes:
+      - type: bind
+        source: ${CRADIO_V4_LOCAL_ASSETS:?Set CRADIO_V4_LOCAL_ASSETS to an absolute prepared bundle directory}/local-model.json
+        target: /opt/cradio-local/local-model.json
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      cradio-v4-finetuned-nim:
+        condition: service_healthy

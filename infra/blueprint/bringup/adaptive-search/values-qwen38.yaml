@@ -1,0 +1,12 @@
+# Text-only override: combine with base Nano or values-super.yaml.
+# Upstream vLLM + Hugging Face weights; no NIM profile or registry.
+models:
+  text:
+    repository: Qwen/Qwen3.8-27B
+    revision: 1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0
+    model: nvidia/qwen/qwen3.8-27b
+    tensorParallelSize: 2
+    maxNumSeqs: 4
+    resources:
+      requests: {cpu: "4", memory: 64Gi, nvidia.com/gpu: 2}
+      limits: {cpu: "16", memory: 192Gi, nvidia.com/gpu: 2}

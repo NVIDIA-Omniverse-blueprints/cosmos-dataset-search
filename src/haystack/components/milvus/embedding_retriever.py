@@ -16,6 +16,7 @@
 """Embedding retriever Haystack 2.x implementation for Milvus.
 
 Taken from:
+NVIDIA retrieval service Milvus implementation.
 """
 
 from typing import Any, Dict, List, Optional
